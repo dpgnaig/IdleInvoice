@@ -64,6 +64,19 @@ export const customers = sqliteTable(
   }
 );
 
+/** Thông tin đăng ký doanh nghiệp tra được theo MST (doanhnghiep.vn / VietQR), dùng để hiển thị dưới báo giá. */
+export const taxRegistry = sqliteTable('tax_registry', {
+  ...base,
+  taxCode: text('tax_code').notNull().unique(),
+  name: text('name').notNull(),
+  address: text('address').notNull().default(''),
+  status: text('status').notNull().default(''),
+  shortName: text('short_name').notNull().default(''),
+  internationalName: text('international_name').notNull().default(''),
+  source: text('source').notNull(),
+  fetchedAt: text('fetched_at').notNull(),
+});
+
 export const products = sqliteTable(
   'products',
   {

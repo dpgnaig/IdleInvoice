@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from '@/components/ui/sonner';
 import {
   AlertTriangle, Bot, Building2, Check, CheckCircle2, FileText, FileUp, Info,
-  Loader2, Package, Pencil, Plus, SearchCheck, Trash2, UploadCloud, X, XCircle,
+  Loader2, Package, Pencil, Plus, ScanText, SearchCheck, Trash2, UploadCloud, X, XCircle,
 } from 'lucide-react';
 import { DatePicker } from '@/components/ui/date-picker';
 import { api, apiErrorMessage } from '@/lib/api';
@@ -120,6 +120,7 @@ const TAX_OPTIONS: ComboOption[] = [
 
 const STAGES = [
   { key: 'parsing', label: 'Đọc file', icon: FileText },
+  { key: 'ocr', label: 'OCR file scan', icon: ScanText },
   { key: 'matching', label: 'Ghép danh mục', icon: Package },
   { key: 'fuzzy', label: 'Tìm tương tự', icon: SearchCheck },
   { key: 'ai', label: 'AI đối chiếu', icon: Bot },
@@ -130,6 +131,7 @@ const STAGE_LABEL: Record<string, string> = {
   queued: 'Trong hàng đợi',
   uploading: 'Đang tải lên',
   parsing: 'Đang đọc dữ liệu file',
+  ocr: 'Đang OCR file scan (ảnh), có thể mất vài chục giây',
   matching: 'Đang ghép khách hàng & mã hàng',
   fuzzy: 'Đang tìm tương tự (rapidfuzz)',
   ai: 'AI đang đối chiếu',
@@ -138,7 +140,7 @@ const STAGE_LABEL: Record<string, string> = {
   error: 'Lỗi',
 };
 
-interface JobFileView { name: string; stage: string; pct: number; message?: string; aiProviders?: string[] }
+interface JobFileView { name: string; stage: string; pct: number; message?: string; aiProviders?: string[]; ocr?: boolean }
 interface JobView { id: string; status: 'running' | 'done'; aiEnabled?: boolean; files: JobFileView[]; drafts?: Draft[] }
 
 export default function QuoteImportPage() {
@@ -1462,7 +1464,8 @@ function useSteppedIndex(target: number): number {
 /** Thẻ chờ cho một báo giá đang đọc — giữ chỗ đúng kích thước thẻ thật để không nhảy layout. */
 function DraftSkeleton({ file, aiEnabled, onFinished }: { file: JobFileView; aiEnabled: boolean; onFinished: () => void }) {
   // Không có model AI nào đang bật thì ẩn hẳn bước "AI đối chiếu"
-  const steps = STAGES.filter((s) => s.key !== 'ai' || aiEnabled);
+  // Bước OCR chỉ hiện với file scan
+  const steps = STAGES.filter((s) => (s.key !== 'ai' || aiEnabled) && (s.key !== 'ocr' || file.ocr));
   const failed = file.stage === 'error';
   const done = file.stage === 'done';
   // Xong thì chạy tiếp qua các bước còn lại tới bước cuối thay vì biến mất đột ngột

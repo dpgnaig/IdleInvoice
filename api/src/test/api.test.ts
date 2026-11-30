@@ -457,6 +457,29 @@ describe('tra cứu MST (VietQR)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('forceExternal: MST đã có trong DB vẫn tra VietQR để đối chiếu', async () => {
+    const { __adminInternals } = await import('../routes/admin.js');
+    __adminInternals.TAX_CACHE.clear();
+    const fetchSpy = vi.fn(async () =>
+      vietqrOk({
+        id: '0102744230-002',
+        name: 'CÔNG TY TNHH ĐỐI CHIẾU',
+        address: 'Hà Nội',
+        status: 'NNT đang hoạt động',
+      }),
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+    const res = await request(app)
+      .post('/api/customers/lookup-tax')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ taxCode: '0102744230-002', forceExternal: true });
+    expect(res.status).toBe(200);
+    expect(res.body.found).toBe(true);
+    expect(res.body.inDb).toBe(false);
+    expect(res.body.info).toMatchObject({ name: 'CÔNG TY TNHH ĐỐI CHIẾU', address: 'Hà Nội', source: 'vietqr' });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('MST chưa có thì gọi VietQR và trả đủ trường để điền form', async () => {
     const { __adminInternals } = await import('../routes/admin.js');
     __adminInternals.TAX_CACHE.clear();

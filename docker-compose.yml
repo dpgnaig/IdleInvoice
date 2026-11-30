@@ -39,6 +39,8 @@ services:
       - REGISTRATION_MODE=${REGISTRATION_MODE:-approval}
       - SERVE_WEB=true
       - TAX_LOOKUP_ENABLED=${TAX_LOOKUP_ENABLED:-false}
+      - DNV_API_KEY=${DNV_API_KEY:-}
+      - AUTO_ADD_CUSTOMER=${AUTO_ADD_CUSTOMER:-true}
     ports:
       - "${PORT:-3000}:3000"
     volumes:

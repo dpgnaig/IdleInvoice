@@ -12,7 +12,7 @@ import { AppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { normalizeTaxCode } from '../lib/normalize.js';
 import { asyncHandler } from '../middleware/error.js';
-import { convertWithPython, parseWithPython, previewWithPython } from '../services/parser-client.js';
+import { convertWithPython, parseWithPython, previewWithPython, probeWithPython } from '../services/parser-client.js';
 import { enrichWithAi, type AiEnrichment, type AiFuzzyHints, type LineSuggestion } from '../services/ai-enrich.js';
 import { fuzzyEnrich, type FuzzyResult } from '../services/fuzzy-enrich.js';
 import { createJob, finishJob, getJob, jobView, updateFile } from '../services/quote-jobs.js';
@@ -89,6 +89,11 @@ async function processQuoteFiles(
     try {
       updateFile(jobId, i, { stage: 'parsing', pct: 15 });
       const fileHash = sha256(f.buffer);
+      // PDF scan phải OCR (chậm): báo bước "OCR" trước khi gọi parse để người dùng biết đang chờ gì
+      const probe = await probeWithPython(f.buffer, f.originalname, mimeFor(f.originalname));
+      if (probe?.scanned && probe.ocrAvailable) {
+        updateFile(jobId, i, { stage: 'ocr', pct: 25, ocr: true });
+      }
       const parsed = await parseWithPython(f.buffer, f.originalname, mimeFor(f.originalname));
 
       if (!parsed.ok) {

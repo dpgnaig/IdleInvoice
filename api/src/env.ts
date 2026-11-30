@@ -12,6 +12,12 @@ const envSchema = z.object({
   REGISTRATION_MODE: z.enum(['open', 'approval', 'closed']).default('approval'),
   SERVE_WEB: z.string().optional(),
   TAX_LOOKUP_ENABLED: z.string().optional(),
+  /** Khoá doanhnghiep.vn (dnv_...) — có khoá thì dùng làm nguồn chính, VietQR làm dự phòng. */
+  DNV_API_KEY: z.string().optional(),
+  /** 'false' để tắt cron tra MST 20:00 GMT+7. */
+  TAX_SYNC_ENABLED: z.string().optional(),
+  /** Nghỉ giữa các lần gọi VietQR của cron, đơn vị ms (mặc định 3000). */
+  TAX_SYNC_DELAY_MS: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

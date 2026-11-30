@@ -26,6 +26,7 @@ export const endpoints = {
     options: '/customers/options',
     byId: (id: number) => `/customers/${id}`,
     lookupTax: '/customers/lookup-tax',
+    taxRegistry: (taxCode: string) => `/customers/tax-registry/${encodeURIComponent(taxCode)}`,
   },
   products: {
     list: '/products',
@@ -61,6 +62,7 @@ export const endpoints = {
     user: (id: number) => `/admin/users/${id}`,
     resetPassword: (id: number) => `/admin/users/${id}/reset-password`,
     auditLogs: '/admin/audit-logs',
+    taxSync: '/admin/tax-registry/sync',
     aiProviders: {
       list: '/admin/ai-providers',
       byId: (id: number) => `/admin/ai-providers/${id}`,

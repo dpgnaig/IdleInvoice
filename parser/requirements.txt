@@ -11,3 +11,4 @@ rapidfuzz>=3.9
 pytest>=8.3
 httpx>=0.28
 pypdf>=4.3
+rapidocr-onnxruntime>=1.2.3

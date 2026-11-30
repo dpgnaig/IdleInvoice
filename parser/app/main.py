@@ -5,6 +5,7 @@ import tempfile
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from .base import QuoteParser
 from .converter import DOCX_MIME, XLSX_MIME, doc_to_docx, xls_to_xlsx
@@ -21,7 +22,13 @@ from .models import (
     PreviewSheet,
 )
 from .pdf_parser import PdfTableParser
+import importlib.util
+import io
+
+import pdfplumber
+
 from . import fuzzy
+from . import ocr
 from . import table_reader as tr
 
 MAX_FILE_MB = float(os.environ.get("MAX_FILE_MB", "10"))
@@ -73,6 +80,37 @@ def match_products(
     return MatchProductsResponse(lines=lines)
 
 
+def _is_scanned_pdf(data: bytes) -> bool:
+    """Cùng ngưỡng với PdfTableParser: dưới 40 ký tự text thì coi là PDF scan."""
+    try:
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            total = 0
+            for page in pdf.pages:
+                total += len((page.extract_text() or "").strip())
+                if total >= 40:
+                    return False
+            return True
+    except Exception:  # noqa: BLE001 - không đọc được thì để /parse báo lỗi
+        return False
+
+
+@app.post("/probe")
+async def probe(
+    file: UploadFile = File(...),
+    _auth: None = Depends(check_internal_key),
+) -> JSONResponse:
+    """Kiểm tra nhanh file có cần OCR không (PDF scan), để API báo trạng thái trước khi /parse chạy."""
+    name = file.filename or "upload.bin"
+    data = await file.read()
+    if len(data) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"File quá lớn (tối đa {MAX_FILE_MB:g} MB)")
+    if len(data) == 0:
+        raise HTTPException(status_code=400, detail="File rỗng")
+    scanned = name.lower().endswith(".pdf") and await run_in_threadpool(_is_scanned_pdf, data)
+    ocr_available = ocr.OCR_ENABLED and importlib.util.find_spec("rapidocr_onnxruntime") is not None
+    return JSONResponse(content={"scanned": scanned, "ocr_available": ocr_available})
+
+
 @app.post("/parse")
 async def parse(
     file: UploadFile = File(...),
@@ -97,7 +135,7 @@ async def parse(
             },
         )
     try:
-        result: ParsedQuote = parser.parse(data, name)
+        result: ParsedQuote = await run_in_threadpool(parser.parse, data, name)
     except Exception as exc:  # noqa: BLE001 - parser không được crash service
         return JSONResponse(
             status_code=422,
@@ -120,7 +158,7 @@ async def parse(
             content={
                 "error": "PDF không có text layer (file scan/ảnh)",
                 "error_code": "NO_TEXT_LAYER",
-                "message": "File PDF này là ảnh scan, chưa đọc được. Hãy dùng bản PDF gốc có text hoặc bật OCR.",
+                "message": "File PDF này là ảnh scan, chưa đọc được. Hãy dùng bản PDF gốc có text, hoặc cài rapidocr-onnxruntime để bật OCR.",
             },
         )
     return JSONResponse(status_code=200, content=result.model_dump())

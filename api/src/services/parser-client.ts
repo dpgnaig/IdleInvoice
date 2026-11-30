@@ -66,7 +66,8 @@ export async function parseWithPython(
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(buffer)], { type: mime }), filename);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60_000);
+  // PDF scan phải OCR từng trang (vài giây/trang) nên cần chờ lâu hơn file có text.
+  const timeout = setTimeout(() => controller.abort(), 180_000);
   try {
     const res = await fetch(`${env.PARSER_URL}/parse`, {
       method: 'POST',
@@ -105,6 +106,42 @@ export function assertParserOk(
 ): asserts r is ParserSuccess {
   if (!r.ok) {
     throw new AppError(502, r.message, { errorCode: r.errorCode }, r.errorCode);
+  }
+}
+
+export interface ProbeResult {
+  /** PDF không có text layer, phải OCR. */
+  scanned: boolean;
+  /** Parser có bật OCR và đã cài rapidocr. */
+  ocrAvailable: boolean;
+}
+
+/** Hỏi parser file có phải PDF scan không. null khi parser tắt/lỗi (khi đó cứ parse bình thường). */
+export async function probeWithPython(
+  buffer: Buffer,
+  filename: string,
+  mime = 'application/octet-stream',
+): Promise<ProbeResult | null> {
+  const env = getEnv();
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(buffer)], { type: mime }), filename);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const res = await fetch(`${env.PARSER_URL}/probe`, {
+      method: 'POST',
+      body: form,
+      headers: { 'X-Internal-Key': env.INTERNAL_KEY },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { scanned?: boolean; ocr_available?: boolean };
+    return { scanned: Boolean(body.scanned), ocrAvailable: Boolean(body.ocr_available) };
+  } catch (err) {
+    logger.warn({ err, filename }, 'Parser không trả kết quả kiểm tra file scan');
+    return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

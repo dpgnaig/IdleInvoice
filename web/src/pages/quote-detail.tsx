@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/components/ui/sonner';
-import { AlertTriangle, ArrowLeft, FileText, Loader2, Pencil, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, FileText, Loader2, Pencil, Trash2 } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
 import { endpoints } from '@/lib/endpoints';
 import { PageHeader } from '@/components/layout/page-header';
@@ -163,6 +163,7 @@ export default function QuoteDetailPage() {
               <p className="font-mono text-xs text-muted-foreground">MST {customer.taxCode}</p>
               {customer.address && <p className="text-muted-foreground">{customer.address}</p>}
               {customer.email && <p className="text-muted-foreground">{customer.email}</p>}
+              <RegistryInfo taxCode={customer.taxCode} savedName={customer.name} />
             </div>
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">Không còn khách hàng gắn với báo giá này.</p>
@@ -392,6 +393,70 @@ function EditProductDialog({
         </DialogFooter>
       </form>
     </Dialog>
+  );
+}
+
+interface RegistryResult {
+  found: boolean;
+  message?: string;
+  info?: { taxCode: string; name: string; address: string; status?: string; source?: string; fetchedAt?: string };
+}
+
+const foldName = (s: string) =>
+  s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Thông tin đăng ký (MST, tên công ty, địa chỉ) lấy từ bảng đã lưu; chưa có thì tra mới
+ * (doanhnghiep.vn, dự phòng VietQR) và server tự lưu lại.
+ */
+function RegistryInfo({ taxCode, savedName }: { taxCode: string; savedName: string }) {
+  const q = useQuery({
+    queryKey: ['tax-registry', taxCode],
+    enabled: Boolean(taxCode),
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+    queryFn: async () => {
+      const stored = (await api.get<RegistryResult>(endpoints.customers.taxRegistry(taxCode))).data;
+      if (stored.found) return stored;
+      return (await api.post<RegistryResult>(endpoints.customers.lookupTax, { taxCode, forceExternal: true })).data;
+    },
+  });
+
+  return (
+    <div className="mt-2 rounded-md border bg-muted/40 p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Thông tin đăng ký doanh nghiệp</p>
+      {q.isLoading ? (
+        <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin" /> Đang tra cứu MST...
+        </p>
+      ) : q.isError ? (
+        <p className="mt-2 text-xs text-destructive">{apiErrorMessage(q.error)}</p>
+      ) : q.data?.info ? (
+        <div className="mt-2 grid gap-1 text-sm">
+          <p className="font-mono text-xs text-muted-foreground">MST {q.data.info.taxCode}</p>
+          <p className="font-medium">{q.data.info.name}</p>
+          {q.data.info.address && <p className="text-muted-foreground">{q.data.info.address}</p>}
+          {q.data.info.status && <p className="text-xs text-muted-foreground">{q.data.info.status}</p>}
+          {q.data.info.source && (
+            <p className="text-xs text-muted-foreground">
+              Nguồn: {q.data.info.source}
+              {q.data.info.fetchedAt ? ` · cập nhật ${formatDate(q.data.info.fetchedAt)}` : ''}
+            </p>
+          )}
+          {foldName(q.data.info.name) === foldName(savedName) ? (
+            <p className="flex items-center gap-1 text-xs text-emerald-600">
+              <CheckCircle2 className="h-3 w-3" /> Tên khớp với khách hàng đã lưu
+            </p>
+          ) : (
+            <p className="flex items-center gap-1 text-xs text-amber-600">
+              <AlertTriangle className="h-3 w-3" /> Tên khác với khách hàng đã lưu — kiểm tra lại
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="mt-2 text-xs text-muted-foreground">{q.data?.message ?? 'Không tìm thấy thông tin mã số thuế này'}</p>
+      )}
+    </div>
   );
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/components/ui/sonner';
-import { Bot, KeyRound, Pencil, ScrollText, Shield, Trash2 } from 'lucide-react';
+import { Bot, KeyRound, Loader2, Pencil, RefreshCw, ScrollText, Search, Shield, Trash2 } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
 import { endpoints } from '@/lib/endpoints';
 import { useAuth } from '@/lib/auth';
@@ -42,7 +42,7 @@ interface AuditRow {
 
 export default function AdminPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'users' | 'logs' | 'ai'>('users');
+  const [tab, setTab] = useState<'users' | 'logs' | 'tax' | 'ai'>('users');
   const [page, setPage] = useState(1);
   const { ref: tableRef, pageSize } = useAutoPageSize();
   // Số dòng/trang đổi theo kích thước cửa sổ -> quay về trang 1 để không vượt quá số trang
@@ -81,6 +81,7 @@ export default function AdminPage() {
       options={[
         { value: 'users', label: 'Người dùng', icon: <Shield className="h-3.5 w-3.5" /> },
         { value: 'logs', label: 'Nhật ký', icon: <ScrollText className="h-3.5 w-3.5" /> },
+        { value: 'tax', label: 'Tra cứu MST', icon: <Search className="h-3.5 w-3.5" /> },
         { value: 'ai', label: 'AI Agent', icon: <Bot className="h-3.5 w-3.5" /> },
       ]}
     />
@@ -200,6 +201,8 @@ export default function AdminPage() {
         onConfirm={async () => { if (delUser) await remove.mutateAsync(delUser.id).catch(() => undefined); }}
       />
 
+      {tab === 'tax' && <TaxSyncPanel />}
+
       {tab === 'logs' && (
         <DataTable
           cardRef={tableRef}
@@ -222,6 +225,90 @@ export default function AdminPage() {
           empty={<EmptyState title="Chưa có nhật ký" />}
         />
       )}
+    </div>
+  );
+}
+
+interface TaxSyncState {
+  running: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+  stats?: { total: number; saved: number; notFound: number; failed: number; aborted: boolean };
+  customers: number;
+  stored: number;
+  delayMs: number;
+}
+
+/** Chạy đồng bộ thông tin MST của toàn bộ khách hàng ngay, không chờ 20:00 GMT+7. */
+function TaxSyncPanel() {
+  const qc = useQueryClient();
+  const st = useQuery({
+    queryKey: ['tax-sync'],
+    refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
+    queryFn: async () => (await api.get<TaxSyncState>(endpoints.admin.taxSync)).data,
+  });
+  const start = useMutation({
+    mutationFn: async () => (await api.post<{ started: boolean }>(endpoints.admin.taxSync)).data,
+    onSuccess: (d) => {
+      if (d.started) toast.success('Đã bắt đầu đồng bộ, chạy nền');
+      else toast.error('Đang có một lần đồng bộ chạy');
+      void qc.invalidateQueries({ queryKey: ['tax-sync'] });
+    },
+    onError: (e) => toast.error(apiErrorMessage(e)),
+  });
+
+  const d = st.data;
+  const running = Boolean(d?.running);
+  const estMinutes = d ? Math.ceil((d.customers * d.delayMs) / 60000) : 0;
+
+  return (
+    <div className="rounded-lg border bg-card p-5">
+      <p className="text-sm font-medium">Đồng bộ thông tin mã số thuế</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Tự chạy lúc 20:00 GMT+7 mỗi ngày: tra VietQR lần lượt từng MST trong danh sách khách hàng, nghỉ giữa các lần gọi để tránh giới hạn lượt, rồi lưu kết quả để hiển thị dưới báo giá.
+      </p>
+
+      {d && (
+        <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-xs text-muted-foreground">Khách hàng</dt>
+            <dd>{d.customers}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">MST đã lưu thông tin</dt>
+            <dd>{d.stored}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Ước tính thời gian chạy</dt>
+            <dd>~{estMinutes} phút</dd>
+          </div>
+        </dl>
+      )}
+
+      {d?.startedAt && (
+        <div className="mt-4 rounded-md bg-muted/50 p-3 text-sm">
+          {running ? (
+            <p className="flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Đang chạy từ {formatDate(d.startedAt)}...
+            </p>
+          ) : d.error ? (
+            <p className="text-destructive">{d.error}</p>
+          ) : d.stats ? (
+            <p>
+              Lần chạy gần nhất: lưu {d.stats.saved}/{d.stats.total}, không tìm thấy {d.stats.notFound}, lỗi {d.stats.failed}
+              {d.stats.aborted ? ' — dừng giữa chừng vì bị giới hạn lượt gọi, lần sau sẽ làm tiếp.' : '.'}
+            </p>
+          ) : null}
+        </div>
+      )}
+
+      <div className="mt-4 flex justify-end">
+        <Button disabled={running || start.isPending} onClick={() => start.mutate()}>
+          {running || start.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
+          Chạy đồng bộ ngay
+        </Button>
+      </div>
     </div>
   );
 }

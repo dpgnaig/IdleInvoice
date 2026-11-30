@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 export type JobStage =
   | 'queued'
   | 'parsing'
+  | 'ocr'
   | 'matching'
   | 'fuzzy'
   | 'ai'
@@ -16,6 +17,8 @@ export interface JobFile {
   stage: JobStage;
   pct: number;
   message?: string;
+  /** File là PDF scan phải OCR: UI hiện thêm bước "OCR" trên thanh tiến trình. */
+  ocr?: boolean;
   /** Provider/model AI đã trả lời cho file này (hiện khi đã qua bước AI). */
   aiProviders?: string[];
   /** Draft cuối cùng — không trả ra khi job còn chạy. */

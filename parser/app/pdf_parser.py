@@ -7,6 +7,7 @@ import pdfplumber
 
 from .base import QuoteParser
 from .models import ParsedQuote
+from . import ocr_parser
 from . import table_reader as tr
 
 
@@ -30,6 +31,9 @@ class PdfTableParser(QuoteParser):
 
         stripped = full_text.strip()
         if len(stripped) < 40:
+            scanned = ocr_parser.parse_scanned(data)
+            if scanned is not None:
+                return scanned
             pq = ParsedQuote()
             pq.warnings.append("NO_TEXT_LAYER")
             return pq

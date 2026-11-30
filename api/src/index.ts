@@ -26,6 +26,7 @@ import { historyRouter } from './routes/history.js';
 import { salesHistoryRouter } from './routes/sales-history.js';
 import { purgeExpiredTokens } from './services/tokens.js';
 import { startUploadCleanup } from './services/upload-cleanup.js';
+import { startTaxRegistrySync } from './services/tax-registry-sync.js';
 
 export function createApp() {
   const env = getEnv();
@@ -98,6 +99,7 @@ if (isMain) {
   const env = getEnv();
   const app = createApp();
   startUploadCleanup();
+  startTaxRegistrySync();
   app.listen(env.PORT, () => {
     logger.info(`API chạy tại http://localhost:${env.PORT}`);
   });

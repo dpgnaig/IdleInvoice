@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { and, count, desc, eq, like, or } from 'drizzle-orm';
 import { getDb } from '../db/index.js';
-import { auditLogs, customers, invoices, quoteFiles, refreshTokens, users } from '../db/schema.js';
+import { auditLogs, customers, invoices, quoteFiles, refreshTokens, taxRegistry, users } from '../db/schema.js';
 import { writeAudit } from '../lib/audit.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { getEnv } from '../env.js';
@@ -16,6 +16,8 @@ import {
   TAX_CACHE,
   type TaxLookupInfo,
 } from '../services/tax-lookup.js';
+import { getTaxRegistry } from '../services/tax-registry.js';
+import { getSyncStatus, triggerTaxRegistrySync } from '../services/tax-registry-sync.js';
 
 export type { TaxLookupInfo };
 
@@ -174,16 +176,46 @@ adminRouter.get(
   }),
 );
 
+/** Trạng thái đồng bộ MST + số liệu: bao nhiêu khách hàng, bao nhiêu MST đã lưu thông tin. */
+adminRouter.get(
+  '/tax-registry/sync',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const customerCount = db.select({ n: count() }).from(customers).get()?.n ?? 0;
+    const storedCount = db.select({ n: count() }).from(taxRegistry).get()?.n ?? 0;
+    res.json({
+      ...getSyncStatus(),
+      customers: customerCount,
+      stored: storedCount,
+      delayMs: Number(process.env.TAX_SYNC_DELAY_MS) || 3000,
+    });
+  }),
+);
+
+/** Chạy đồng bộ ngay (không chờ 20:00). Chạy nền, trả về ngay. */
+adminRouter.post(
+  '/tax-registry/sync',
+  asyncHandler(async (req, res) => {
+    if (getEnv().TAX_LOOKUP_ENABLED === 'false') throw badRequest('Chức năng tra cứu MST đang tắt');
+    const started = triggerTaxRegistrySync();
+    if (started) writeAudit(req.user!.id, 'sync', 'tax_registry', 'all', {});
+    res.status(started ? 202 : 200).json({ started, ...getSyncStatus() });
+  }),
+);
+
 export const customersAdminExtras = Router();
 
 /** Tra cứu MST: kiểm tra trong DB trước; nếu chưa có và cho phép thì tra cứu ngoài. */
 customersAdminExtras.post(
   '/customers/lookup-tax',
   asyncHandler(async (req, res) => {
-    const { taxCode } = z.object({ taxCode: z.string().min(1) }).parse(req.body);
+    // forceExternal: bỏ qua bản ghi trong DB để luôn lấy thông tin đăng ký từ VietQR (dùng để đối chiếu)
+    const { taxCode, forceExternal } = z
+      .object({ taxCode: z.string().min(1), forceExternal: z.boolean().optional() })
+      .parse(req.body);
     const norm = normalizeTaxCode(taxCode);
     const db = getDb();
-    const existing = db.select().from(customers).where(eq(customers.taxCode, norm)).get();
+    const existing = forceExternal ? undefined : db.select().from(customers).where(eq(customers.taxCode, norm)).get();
     if (existing) {
       res.json({ found: true, inDb: true, customer: existing });
       return;
@@ -202,6 +234,29 @@ customersAdminExtras.post(
       return;
     }
     res.json({ found: true, inDb: false, info: result.info });
+  }),
+);
+
+/** Thông tin đăng ký đã lưu trong bảng tax_registry (không gọi dịch vụ ngoài). */
+customersAdminExtras.get(
+  '/customers/tax-registry/:taxCode',
+  asyncHandler(async (req, res) => {
+    const row = getTaxRegistry(normalizeTaxCode(String(req.params.taxCode)));
+    if (!row) {
+      res.json({ found: false });
+      return;
+    }
+    res.json({
+      found: true,
+      info: {
+        taxCode: row.taxCode,
+        name: row.name,
+        address: row.address,
+        status: row.status,
+        source: row.source,
+        fetchedAt: row.fetchedAt,
+      },
+    });
   }),
 );
 
