@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { and, asc, count, desc, eq, like, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { customerAliases, customers, invoices, quotes } from '../db/schema.js';
+import { customerAliases, customers, invoices, productAliases, quotes } from '../db/schema.js';
 import { writeAudit } from '../lib/audit.js';
 import { conflict, notFound } from '../lib/errors.js';
 import { normalizeTaxCode, normalizeText } from '../lib/normalize.js';
@@ -74,7 +74,7 @@ customersRouter.get(
   '/options',
   asyncHandler(async (_req, res) => {
     const rows = getDb()
-      .select({ id: customers.id, name: customers.name, taxCode: customers.taxCode })
+      .select({ id: customers.id, name: customers.name, taxCode: customers.taxCode, address: customers.address })
       .from(customers)
       .orderBy(asc(customers.name))
       .all();
@@ -153,6 +153,7 @@ customersRouter.delete(
       );
     }
     db.delete(customerAliases).where(eq(customerAliases.customerId, id)).run();
+    db.delete(productAliases).where(eq(productAliases.customerId, id)).run();
     db.delete(customers).where(eq(customers.id, id)).run();
     writeAudit(req.user?.id ?? null, 'delete', 'customer', id, { taxCode: existing.taxCode });
     res.json({ ok: true });

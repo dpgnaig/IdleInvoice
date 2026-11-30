@@ -305,13 +305,14 @@ async function suggestLine(
   productMatch: ProductMatch,
   status: AiStatus,
   preCandidates?: Array<{ id: number; code: string; name: string; unit: string }>,
+  customerId: number | null = null,
 ): Promise<LineSuggestion | undefined> {
   // Luôn gọi AI cho từng dòng để kiểm tra lại kết quả ghép tất định —
   // kể cả dòng đã ghép chắc chắn vẫn có thể bị tách tên/model sai.
   const detCandidates = productMatch.candidates ?? [];
 
   // Ưu tiên ứng viên rapidfuzz (kết hợp mã + mô tả); nếu không có mới tự dò.
-  const wide = preCandidates?.length ? preCandidates : candidatesForAi(line, 20);
+  const wide = preCandidates?.length ? preCandidates : candidatesForAi(line, 20, customerId);
   const candidates = wide.length
     ? wide
     : detCandidates.map((c) => ({ id: c.id, code: c.code, name: c.name, unit: c.unit }));
@@ -372,6 +373,7 @@ export async function enrichWithAi(
   pq: ParsedQuote,
   lineMatches: ProductMatch[],
   hints?: AiFuzzyHints,
+  customerId: number | null = null,
 ): Promise<AiEnrichment | undefined> {
   if (!aiGlobalEnabled()) return undefined;
 
@@ -385,7 +387,7 @@ export async function enrichWithAi(
   const [customer, lineResults] = await Promise.all([
     hints?.skipCustomer ? Promise.resolve<CustomerEnrichment | undefined>(undefined) : resolveCustomerAi(pq, status, hints),
     mapLimit(items, Math.max(1, AI_LINE_CONCURRENCY), (item) =>
-      suggestLine(item.line, item.match, status, hints?.candidates?.[item.i]),
+      suggestLine(item.line, item.match, status, hints?.candidates?.[item.i], customerId),
     ),
   ]);
 

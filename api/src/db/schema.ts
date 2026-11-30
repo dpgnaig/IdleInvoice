@@ -89,7 +89,10 @@ export const products = sqliteTable(
 
 export const productAliases = sqliteTable('product_aliases', {
   ...base,
-  aliasText: text('alias_text').notNull().unique(),
+  customerId: integer('customer_id')
+    .notNull()
+    .references(() => customers.id, { onDelete: 'cascade' }),
+  aliasText: text('alias_text').notNull(),
   productId: integer('product_id')
     .notNull()
     .references(() => products.id, { onDelete: 'cascade' }),

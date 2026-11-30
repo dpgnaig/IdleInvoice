@@ -171,7 +171,12 @@ async function processQuoteFiles(
             resolvedLineIndexes: Object.keys(fuzzy.lines).map(Number),
           }
         : undefined;
-      const ai = await enrichWithAi(parsed.data, base.lines.map((l) => l.productMatch), hints);
+      const ai = await enrichWithAi(
+        parsed.data,
+        base.lines.map((l) => l.productMatch),
+        hints,
+        base.customerMatch.customerId,
+      );
       // Hiện provider đã dùng ngay trên thanh tiến trình, trước khi bước tra MST xong
       if (ai?.status.providers.length) {
         updateFile(jobId, i, { aiProviders: ai.status.providers });

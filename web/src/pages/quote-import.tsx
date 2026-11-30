@@ -12,6 +12,7 @@ import { endpoints } from '@/lib/endpoints';
 import { cn, formatMoney, todayIso } from '@/lib/utils';
 import { CardPattern, PageHeader } from '@/components/layout/page-header';
 import { Combobox, type ComboOption } from '@/components/ui/combobox';
+import { Autocomplete } from '@/components/ui/autocomplete';
 import { CountUpMoney } from '@/components/ui/count-up';
 import { Dialog, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -84,7 +85,7 @@ interface EditableLine {
   remember: boolean;
 }
 
-interface CustomerLite { id: number; taxCode: string; name: string }
+interface CustomerLite { id: number; taxCode: string; name: string; address?: string | null }
 
 /** MST chỉ giữ chữ số và dấu gạch ngang — giống normalizeTaxCode ở API. */
 const normalizeTax = (s: string) => s.replace(/[\s.]/g, '').trim();
@@ -277,14 +278,14 @@ export default function QuoteImportPage() {
       declaredTotal: d.declared.total,
       validityDays: null,
       note: '',
-      rememberCustomerAlias: d.rememberCustomer,
+      rememberCustomerAlias: true,
       aliasText: d.buyerName,
       lines: d.lines.map((l) => ({
         productId: l.productId,
         qty: l.qty,
         unitPrice: l.unitPrice ?? 0,
         taxRate: l.taxRate === 'KCT' || l.taxRate === 'KKKNT' ? l.taxRate : Number(l.taxRate),
-        rememberAlias: l.remember,
+        rememberAlias: true,
         aliasText: l.parsed.model,
       })),
     });
@@ -701,6 +702,9 @@ function CustomerField({
     staleTime: 5 * 60_000,
   });
   const customers = all.data ?? [];
+  // Địa chỉ lấy từ danh mục khách hàng trong DB (khách khớp tự động chỉ có id/MST/tên)
+  const customerAddress =
+    customers.find((c) => c.id === draft.customerId)?.address?.trim() || draft.customer?.address?.trim() || '';
 
   // Khớp chính xác theo MST trên toàn bộ danh mục (không giới hạn theo trang)
   const taxHit = useMemo(
@@ -834,6 +838,11 @@ function CustomerField({
               <AlertTriangle className="h-3 w-3 shrink-0" /> MST trong báo giá khác khách đang chọn
             </p>
           ) : null}
+          {draft.customerId !== null && customerAddress && (
+            <p className="break-words text-xs text-muted-foreground" title={customerAddress}>
+              Địa chỉ: {customerAddress}
+            </p>
+          )}
           {draft.buyerName && (
             <p className="truncate text-xs text-muted-foreground" title={draft.buyerName}>
               Trên báo giá: {draft.buyerName}
@@ -878,14 +887,6 @@ function CustomerField({
           })}
         </div>
       )}
-
-      <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground">
-        <Checkbox
-          checked={draft.rememberCustomer}
-          onChange={(e) => onChange({ rememberCustomer: e.target.checked })}
-        />
-        Ghi nhớ tên trên báo giá cho khách hàng này
-      </label>
 
       {draft.customerId !== null && (
         <EditCustomerDialog
@@ -1021,85 +1022,6 @@ function EditCustomerDialog({
           </DialogFooter>
         </div>
       )}
-    </Dialog>
-  );
-}
-
-/** Sửa mã/tên/ĐVT của hàng hóa đang ghép ngay trên dòng báo giá — ghi vào bản ghi dùng chung ở mục Hàng hóa. */
-function EditProductDialog({
-  open, onOpenChange, product, onSaved,
-}: {
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-  product: MatchCandidate;
-  onSaved: (p: MatchCandidate) => void;
-}) {
-  const [code, setCode] = useState(product.code);
-  const [name, setName] = useState(product.name);
-  const [unit, setUnit] = useState(product.unit);
-  const [saving, setSaving] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setCode(product.code);
-    setName(product.name);
-    setUnit(product.unit);
-    setNote(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, product.id]);
-
-  const save = async () => {
-    if (!code.trim() || !name.trim() || !unit.trim()) {
-      setNote('Cần nhập mã hàng, tên hàng và đơn vị tính.');
-      return;
-    }
-    setSaving(true);
-    try {
-      const { data } = await api.put(endpoints.products.byId(product.id), {
-        code: code.trim(),
-        name: name.trim(),
-        unit: unit.trim(),
-      });
-      onSaved({ id: data.id, code: data.code, name: data.name, unit: data.unit });
-      onOpenChange(false);
-      toast.success('Đã cập nhật hàng hóa');
-    } catch (e) {
-      setNote(apiErrorMessage(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Sửa hàng hóa"
-      description="Thay đổi áp dụng cho bản ghi hàng hóa dùng chung, không chỉ riêng dòng này."
-    >
-      <div className="grid gap-4">
-        <Field label="Mã hàng *" htmlFor="ep-code">
-          <Input id="ep-code" className="font-mono" value={code} onChange={(e) => setCode(e.target.value)} />
-        </Field>
-        <Field label="Tên hàng hóa *" htmlFor="ep-name">
-          <Input id="ep-name" value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Đơn vị tính *" htmlFor="ep-unit">
-          <Input id="ep-unit" value={unit} onChange={(e) => setUnit(e.target.value)} />
-        </Field>
-        {note && (
-          <p className="flex items-start gap-1.5 rounded-lg bg-muted px-2.5 py-2 text-xs text-muted-foreground">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {note}
-          </p>
-        )}
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Hủy</Button>
-          <Button type="button" onClick={() => void save()} disabled={saving}>
-            {saving && <Loader2 className="animate-spin" />} Lưu
-          </Button>
-        </DialogFooter>
-      </div>
     </Dialog>
   );
 }
@@ -1268,18 +1190,18 @@ function NewCustomerDialog({
  * Model không có trong danh mục mới cho tạo mới/nhập tay.
  */
 function ProductField({
-  id, line, onPick, onRememberChange,
+  id, line, onPick,
 }: {
   id: string;
   line: EditableLine;
   onPick: (p: MatchCandidate) => void;
-  onRememberChange: (v: boolean) => void;
 }) {
   const qc = useQueryClient();
   // State riêng cho dialog tạo mã hàng — KHÔNG dùng chung với ô tìm kiếm,
   // nếu không thì gõ tìm kiếm sẽ bật dialog.
   const [createOpen, setCreateOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
+  // Mã khởi tạo cho dialog tạo mới: model của báo giá, hoặc chuỗi người dùng vừa gõ trong ô autocomplete.
+  const [createCode, setCreateCode] = useState('');
 
   // Nạp toàn bộ danh mục hàng hóa một lần; combobox tự lọc + cuộn ảo phía client.
   const all = useQuery({
@@ -1323,17 +1245,21 @@ function ProductField({
 
   return (
     <div className="min-w-0">
-      <Combobox
+      <Autocomplete
         id={id}
+        className="h-8"
         options={options}
         value={line.productId ? String(line.productId) : null}
-        onChange={(v) => {
-          const picked = products.find((p) => String(p.id) === v);
+        onSelect={(o) => {
+          const picked = products.find((p) => String(p.id) === o.value);
           if (picked) onPick(picked);
         }}
+        onCreate={(q) => {
+          setCreateCode(q);
+          setCreateOpen(true);
+        }}
         loading={all.isLoading}
-        placeholder={line.parsed.model || line.parsed.name.slice(0, 24) || 'Chọn mã hàng'}
-        searchPlaceholder="Tìm theo mã hàng…"
+        placeholder={line.parsed.model || line.parsed.name.slice(0, 24) || 'Gõ mã hoặc tên hàng…'}
       />
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
         {line.productId !== null ? (
@@ -1342,25 +1268,6 @@ function ProductField({
               <span className="truncate font-mono text-muted-foreground" title={selectedCode}>
                 {selectedCode}{selectedUnit ? ` · ${selectedUnit}` : ''}
               </span>
-            )}
-            {current && (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-                title="Sửa mã, tên, ĐVT của hàng hóa này (cập nhật cả danh mục Hàng hóa)"
-                onClick={() => setEditOpen(true)}
-              >
-                <Pencil className="h-3 w-3" /> Sửa
-              </button>
-            )}
-            {line.parsed.model && (
-              <label className="flex items-center gap-1.5 text-muted-foreground">
-                <Checkbox
-                  checked={line.remember}
-                  onChange={(e) => onRememberChange(e.target.checked)}
-                />
-                Ghi nhớ “{line.parsed.model}”
-              </label>
             )}
           </>
         ) : (
@@ -1372,7 +1279,10 @@ function ProductField({
               <button
                 type="button"
                 className="font-medium text-primary hover:underline"
-                onClick={() => setCreateOpen(true)}
+                onClick={() => {
+                  setCreateCode(line.parsed.model);
+                  setCreateOpen(true);
+                }}
               >
                 + Tạo mã hàng
               </button>
@@ -1380,33 +1290,18 @@ function ProductField({
           </>
         )}
       </div>
-      {line.productId === null && (
-        <NewProductDialog
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          initialCode={line.parsed.model}
-          initialName={line.parsed.name}
-          initialUnit={line.parsed.unit}
-          onCreated={(p) => {
-            onPick(p);
-            void qc.invalidateQueries({ queryKey: ['products'] });
-            void qc.invalidateQueries({ queryKey: ['product-options'] });
-          }}
-        />
-      )}
-      {current && (
-        <EditProductDialog
-          open={editOpen}
-          onOpenChange={setEditOpen}
-          product={current}
-          onSaved={(p) => {
-            onPick(p);
-            for (const key of ['product-options', 'products', 'invoices', 'invoice', 'quotes', 'quote']) {
-              void qc.invalidateQueries({ queryKey: [key] });
-            }
-          }}
-        />
-      )}
+      <NewProductDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        initialCode={createCode}
+        initialName={line.parsed.name}
+        initialUnit={line.parsed.unit}
+        onCreated={(p) => {
+          onPick(p);
+          void qc.invalidateQueries({ queryKey: ['products'] });
+          void qc.invalidateQueries({ queryKey: ['product-options'] });
+        }}
+      />
     </div>
   );
 }
@@ -1906,7 +1801,6 @@ function DraftCard({
                             id={`prod-${draft.fileHash}-${i}`}
                             line={l}
                             onPick={(p) => onLineChange(i, { productId: p.id, product: p })}
-                            onRememberChange={(remember) => onLineChange(i, { remember })}
                           />
                           {l.parsed.name && (
                             <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground" title={l.parsed.name}>

@@ -48,6 +48,20 @@ function matchRank(o: ComboOption, qRaw: string, qKey: string): number {
   return -1;
 }
 
+/** Lọc + xếp hạng danh sách theo từ khóa (mã khớp nguyên văn lên trước, rồi khớp bỏ dấu). */
+export function filterOptions(options: ComboOption[], query: string): ComboOption[] {
+  const qRaw = query.trim().toLowerCase();
+  if (!qRaw) return options;
+  const qKey = searchKey(qRaw);
+  const ranked: Array<{ o: ComboOption; rank: number }> = [];
+  for (const o of options) {
+    const rank = matchRank(o, qRaw, qKey);
+    if (rank >= 0) ranked.push({ o, rank });
+  }
+  ranked.sort((a, b) => a.rank - b.rank);
+  return ranked.map((r) => r.o);
+}
+
 /** Chiều cao cố định của mỗi dòng — cần cho cuộn ảo (windowed rendering). */
 const ITEM_H = 44;
 const OVERSCAN = 6;

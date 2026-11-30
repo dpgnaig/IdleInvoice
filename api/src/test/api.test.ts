@@ -610,20 +610,52 @@ describe('tìm + ghép mã hàng theo model', () => {
     }
   });
 
-  it('model trùng khít mã hàng -> matched đúng mã, ưu tiên hơn tên hàng', () => {
+  it('model không trùng khít, hàng KHÔNG phải máy thổi khí -> candidate nhóm LT-040-*, không nhảy sang THANLT-040', () => {
     const line = {
-      line_no: 1, name: 'THÂN MÁY THỔI KHÍ LONGTECH', unit: 'Bộ',
+      line_no: 1, name: 'QUẠT LONGTECH', unit: 'Bộ',
       qty: 1, unit_price: 1, amount: 1,
       model: 'LT - 040', brand: '', origin: '', spec_text: '', confidence: 'high' as const,
     };
-    // "LT - 040" không trùng khít mã nào -> phải ra candidate nhóm LT-040-*,
-    // chứ không được nhảy sang THANLT-040 chỉ vì tên hàng giống.
     const r = matchProduct(line, null, null);
     expect(r.status).toBe('candidate');
     const codes = (r.candidates ?? []).map((c) => c.code);
     expect(codes).toContain('LT-040-0.75KW');
     expect(codes).toContain('LT-040-1.5KW');
     expect(codes).not.toContain('THANLT-040');
+  });
+
+  describe('máy thổi khí: có công suất -> model + công suất, không có -> thân máy', () => {
+    const blower = (over: Partial<{ name: string; model: string; spec_text: string }>) => ({
+      line_no: 1, name: 'MÁY THỔI KHÍ LONGTECH', unit: 'Bộ',
+      qty: 1, unit_price: 1, amount: 1,
+      model: 'LT - 040', brand: '', origin: '', spec_text: '', confidence: 'high' as const,
+      ...over,
+    });
+
+    it('không có công suất -> model là thân máy (THANLT-040)', () => {
+      const r = matchProduct(blower({}), null, null);
+      expect(r.status).toBe('matched');
+      expect(r.product?.code).toBe('THANLT-040');
+      expect(r.method).toBe('blower_body');
+    });
+
+    it('công suất ở mô tả -> model + công suất', () => {
+      const r = matchProduct(blower({ spec_text: 'Công suất: 1,5 kW' }), null, null);
+      expect(r.status).toBe('matched');
+      expect(r.product?.code).toBe('LT-040-1.5KW');
+      expect(r.method).toBe('blower_power');
+    });
+
+    it('công suất ở tên hàng -> model + công suất', () => {
+      const r = matchProduct(blower({ name: 'Máy thổi khí Longtech P=0.75kw' }), null, null);
+      expect(r.status).toBe('matched');
+      expect(r.product?.code).toBe('LT-040-0.75KW');
+    });
+
+    it('công suất chưa có trong danh mục -> không tự gắn nhầm công suất khác', () => {
+      const r = matchProduct(blower({ spec_text: 'P=2.2kw' }), null, null);
+      expect(r.status).not.toBe('matched');
+    });
   });
 
   it('model "HD-270" trùng khít -> matched chính xác', () => {

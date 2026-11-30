@@ -414,8 +414,12 @@ export function confirmDraft(payload: ConfirmPayload, createdBy: number, parsed:
       if (l.rememberAlias) {
         const alias = normalizeCode(l.aliasText ?? '');
         if (alias) {
-          raw.prepare('INSERT OR IGNORE INTO product_aliases (created_at, updated_at, alias_text, product_id) VALUES (?, ?, ?, ?)')
-            .run(now, now, alias, l.productId);
+          // Nhớ theo công ty; chọn lại hàng khác cho cùng model thì cập nhật alias của công ty đó.
+          raw.prepare(
+            `INSERT INTO product_aliases (created_at, updated_at, customer_id, alias_text, product_id)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(customer_id, alias_text) DO UPDATE SET product_id = excluded.product_id, updated_at = excluded.updated_at`,
+          ).run(now, now, payload.customerId, alias, l.productId);
         }
       }
     });

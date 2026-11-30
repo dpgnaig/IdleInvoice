@@ -167,6 +167,45 @@ export interface ProductMatch {
   }>;
 }
 
+/** Bỏ dấu tiếng Việt + hoa/thường: "Máy thổi khí" -> "may thoi khi". */
+function fold(s: string | null | undefined): string {
+  return String(s ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/đ/g, 'd');
+}
+
+const POWER_KW_RE = /(\d+(?:[.,]\d+)?)\s*kw/i;
+/** Phần công suất kèm dấu phân cách đứng trước: "-1.5kw", " 0,75 kW". */
+const POWER_SUFFIX_RE = /[-\s]*\d+(?:[.,]\d+)?\s*kw/i;
+
+/** Công suất (kW) đọc từ chuỗi đầu tiên có: "P=0.75kw", "2,2 Kw", mã "LT-040-1.5kw". */
+function powerKw(...texts: Array<string | null | undefined>): number | null {
+  for (const t of texts) {
+    const m = POWER_KW_RE.exec(fold(t));
+    if (!m) continue;
+    const v = Number(m[1]!.replace(',', '.'));
+    if (Number.isFinite(v)) return v;
+  }
+  return null;
+}
+
+/** Dòng báo giá là máy thổi khí (theo tên hoặc mô tả). */
+function isBlowerLine(line: ParsedLine): boolean {
+  return /may\s+thoi\s+khi/.test(fold(`${line.name} ${line.spec_text}`));
+}
+
+/** Mã hàng là "thân máy": tên bắt đầu bằng "Thân máy" hoặc mã bắt đầu bằng THAN (THANLT-040). */
+function isBodyProduct(p: typeof products.$inferSelect): boolean {
+  return /^than\s+may/.test(fold(p.name)) || codeKey(p.code).startsWith('THAN');
+}
+
+/** Khoá mã chứa `base` và ký tự liền sau không phải chữ số ("LT040" khớp "LT040075KW", không khớp "LT0400"). */
+function keyHasModel(key: string, base: string): boolean {
+  return new RegExp(`${base}(?!\\d)`).test(key);
+}
+
 interface Scored {
   p: typeof products.$inferSelect;
   score: number;
@@ -186,7 +225,8 @@ function litKey(s: string): string {
  *
  * Thứ tự ưu tiên (theo nghiệp vụ: "model là khoá chính"):
  *   1. model trùng khít mã hàng      — "HD-270" -> "HD-270"
- *   2. model đã ghi nhớ (alias)
+ *   2. model đã ghi nhớ (alias) của chính công ty này
+ *   2b. máy thổi khí: có kW -> model + công suất; không có kW -> model là thân máy (THAN<model>)
  *   3. mã hàng bắt đầu bằng model    — "LT - 040" -> "LT-040-0.75kw", "LT-040-1.5kw", …
  *   4. mã hàng chứa model            — "PK.VANXA.LT040", "THANLT-040"
  *   5. tên hàng trùng khớp           — chỉ khi model không tìm được gì
@@ -235,9 +275,9 @@ export function matchProduct(
     }
   }
 
-  // 2. product_aliases theo model
-  if (line.model) {
-    const aliases = db.select().from(productAliases).all();
+  // 2. product_aliases theo model — chỉ alias của ĐÚNG công ty này
+  if (line.model && customerId != null) {
+    const aliases = db.select().from(productAliases).where(eq(productAliases.customerId, customerId)).all();
     const target = normalizeCode(line.model);
     const aliasHit = aliases.find((a) => normalizeCode(a.aliasText) === target);
     if (aliasHit) {
@@ -287,6 +327,37 @@ export function matchProduct(
       })),
     };
   };
+
+  // 2b. Máy thổi khí:
+  //     - có công suất (kW) -> mã = model + công suất: "LT-040" + 0.75kw -> LT-040-0.75kw
+  //     - không có công suất -> model đó là thân máy:   "LT-040"          -> THANLT-040
+  //     Không tìm được theo quy tắc này thì rơi xuống các tầng bên dưới.
+  if (isBlowerLine(line)) {
+    const power = powerKw(line.model, line.name, line.spec_text);
+    // Model có thể đã dính công suất ("LT-040-0.75kw"): bỏ phần đó để lấy model gốc.
+    const baseKey = codeKey(String(line.model ?? '').replace(POWER_SUFFIX_RE, ''));
+    if (baseKey.length >= 3) {
+      if (power !== null) {
+        const variants = all.filter((p) => {
+          if (isBodyProduct(p)) return false;
+          // Bỏ phần công suất khỏi mã hàng trước khi so (codeKey đã nuốt dấu '-' và '.', nên
+          // "LT-040-1.5kw" -> "LT040" + "15KW" sẽ bị nhầm là kéo dài bằng chữ số).
+          const k = codeKey(p.code.replace(POWER_SUFFIX_RE, ''));
+          if (!k.startsWith(baseKey) || /\d/.test(k[baseKey.length] ?? '')) return false;
+          const pp = powerKw(p.code, p.name);
+          return pp !== null && Math.abs(pp - power) < 0.01;
+        });
+        const r = tierResult(variants, 'máy thổi khí: model + công suất', 'blower_power');
+        if (r) return r;
+      } else {
+        const bodies = all.filter(
+          (p) => isBodyProduct(p) && keyHasModel(codeKey(p.code), baseKey) && powerKw(p.code, p.name) === null,
+        );
+        const r = tierResult(bodies, 'máy thổi khí không có công suất: model là thân máy', 'blower_body');
+        if (r) return r;
+      }
+    }
+  }
 
   // 3. mã hàng bắt đầu bằng model: "LT - 040" -> LT-040-*
   if (modelKey.length >= 3) {
@@ -366,6 +437,7 @@ function toProduct(p: typeof products.$inferSelect): NonNullable<ProductMatch['p
 export function candidatesForAi(
   line: ParsedLine,
   limit = 20,
+  customerId: number | null = null,
 ): Array<{ id: number; code: string; name: string; unit: string }> {
   const db = getDb();
   const all = db.select().from(products).all();
@@ -389,7 +461,10 @@ export function candidatesForAi(
     pushMany(all.filter((p) => codeKey(p.code) === modelKey));
 
     const target = normalizeCode(line.model);
-    const alias = db.select().from(productAliases).all().find((a) => normalizeCode(a.aliasText) === target);
+    const alias = customerId != null
+      ? db.select().from(productAliases).where(eq(productAliases.customerId, customerId)).all()
+          .find((a) => normalizeCode(a.aliasText) === target)
+      : undefined;
     const aliasProduct = alias ? all.find((p) => p.id === alias.productId) : undefined;
     if (aliasProduct) push(aliasProduct);
 
