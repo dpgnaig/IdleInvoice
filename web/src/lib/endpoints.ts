@@ -63,6 +63,8 @@ export const endpoints = {
     resetPassword: (id: number) => `/admin/users/${id}/reset-password`,
     auditLogs: '/admin/audit-logs',
     taxSync: '/admin/tax-registry/sync',
+    taxExport: '/admin/tax-registry/export',
+    taxImport: '/admin/tax-registry/import',
     aiProviders: {
       list: '/admin/ai-providers',
       byId: (id: number) => `/admin/ai-providers/${id}`,

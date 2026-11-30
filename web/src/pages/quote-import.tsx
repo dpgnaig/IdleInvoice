@@ -62,6 +62,9 @@ interface Draft {
   warnings?: string[];
   ai?: { ran: boolean; lines: number; notes: string[]; providers?: string[] } | null;
   customerSuggestion?: { taxCode: string; name: string; address: string; status?: string; source: string } | null;
+  /** Kết quả tra cứu MST từ API ngoài, để đối chiếu với báo giá/DSKH. */
+  taxLookup?: { taxCode: string; name: string; address: string; status?: string; source: string } | null;
+  taxLookupError?: string | null;
   parsed?: {
     buyerName: string; buyerTaxCode: string; quoteNo: string; quoteDate: string;
     declaredSubtotal: number | null; declaredVat: number | null; declaredTotal: number | null;
@@ -100,6 +103,8 @@ interface EditableDraft {
   customerCandidates: Array<{ id: number; taxCode: string; name: string }>;
   /** Khách AI tìm thấy ngoài danh mục (VietQR) — gợi ý thêm vào DSKH. */
   customerSuggestion: { taxCode: string; name: string; address: string; status?: string } | null;
+  taxLookup: { taxCode: string; name: string; address: string; status?: string; source: string } | null;
+  taxLookupError: string | null;
   aiNotes: string[];
   /** Provider/model AI đã thực sự trả lời cho file này. */
   aiProviders: string[];
@@ -553,12 +558,68 @@ export default function QuoteImportPage() {
   );
 }
 
+/** Kết quả tra cứu MST từ API ngoài, đặt cạnh khách đang chọn để đối chiếu MST, tên và địa chỉ. */
+function TaxLookupCard({ draft, onAdd }: { draft: EditableDraft; onAdd?: () => void }) {
+  const t = draft.taxLookup;
+  if (!t && !draft.taxLookupError) return null;
+  const fold = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const cust = draft.customer;
+  const mark = (same: boolean) =>
+    same ? (
+      <span className="ml-1 inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400">
+        <CheckCircle2 className="h-3 w-3 shrink-0" /> khớp khách đã chọn
+      </span>
+    ) : (
+      <span className="ml-1 inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-400">
+        <AlertTriangle className="h-3 w-3 shrink-0" /> khác khách đã chọn
+      </span>
+    );
+  return (
+    <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2 text-xs">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-1 font-medium">
+          <Building2 className="h-3 w-3" /> Tra cứu MST từ API{t?.source ? ` (${t.source})` : ''}
+        </span>
+        {onAdd && (
+          <Button size="sm" variant="outline" onClick={onAdd}>
+            <Plus /> Thêm vào DSKH
+          </Button>
+        )}
+      </div>
+      {t ? (
+        <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+          <dt className="text-muted-foreground">MST</dt>
+          <dd className="font-mono">
+            {t.taxCode}
+            {cust && mark(normalizeTax(t.taxCode) === normalizeTax(cust.taxCode))}
+          </dd>
+          <dt className="text-muted-foreground">Tên</dt>
+          <dd className="break-words">
+            {t.name}
+            {cust && mark(fold(t.name) === fold(cust.name))}
+          </dd>
+          <dt className="text-muted-foreground">Địa chỉ</dt>
+          <dd className="break-words">{t.address || '—'}</dd>
+          {t.status && (
+            <>
+              <dt className="text-muted-foreground">Tình trạng</dt>
+              <dd>{t.status}</dd>
+            </>
+          )}
+        </dl>
+      ) : (
+        <p className="text-amber-700 dark:text-amber-400">{draft.taxLookupError}</p>
+      )}
+    </div>
+  );
+}
+
 function toEditable(d: Draft): EditableDraft {
   if (d.status === 'failed' || !d.parsed) {
     return {
       fileHash: d.fileHash, fileName: d.originalName, failed: { message: d.message ?? 'Không đọc được file' },
       buyerName: '', buyerTaxCode: '', quoteNo: '', quoteDate: '', customerId: null,
-      customer: null, customerCandidates: [], customerSuggestion: null, aiNotes: [], aiProviders: [],
+      customer: null, customerCandidates: [], customerSuggestion: null, taxLookup: null, taxLookupError: null, aiNotes: [], aiProviders: [],
       rememberCustomer: true, warnings: [], lines: [],
       declared: { subtotal: null, vat: null, total: null },
     };
@@ -602,6 +663,8 @@ function toEditable(d: Draft): EditableDraft {
     customer: cm.customer ? { id: cm.customer.id, taxCode: cm.customer.taxCode, name: cm.customer.name } : null,
     customerCandidates: cm.candidates ?? [],
     customerSuggestion: d.customerSuggestion ?? null,
+    taxLookup: d.taxLookup ?? null,
+    taxLookupError: d.taxLookupError ?? null,
     aiNotes: d.ai?.notes ?? [],
     aiProviders: d.ai?.providers ?? [],
     rememberCustomer: true,
@@ -779,29 +842,17 @@ function CustomerField({
         </Field>
       </div>
 
-      {draft.customerSuggestion && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2">
-          <div className="min-w-0 text-xs">
-            <p className="truncate font-medium" title={draft.customerSuggestion.name}>
-              Tra cứu MST: {draft.customerSuggestion.name}
-            </p>
-            <p className="truncate text-muted-foreground">
-              MST {draft.customerSuggestion.taxCode}
-              {draft.customerSuggestion.address ? ` · ${draft.customerSuggestion.address}` : ''}
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              onChange({ buyerTaxCode: draft.customerSuggestion!.taxCode });
-              onNewCustomer();
-            }}
-          >
-            <Plus /> Thêm vào DSKH
-          </Button>
-        </div>
-      )}
+      <TaxLookupCard
+        draft={draft}
+        onAdd={
+          draft.customerSuggestion
+            ? () => {
+                onChange({ buyerTaxCode: draft.customerSuggestion!.taxCode });
+                onNewCustomer();
+              }
+            : undefined
+        }
+      />
 
       {draft.customerCandidates.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">

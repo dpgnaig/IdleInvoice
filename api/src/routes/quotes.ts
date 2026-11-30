@@ -18,6 +18,7 @@ import { fuzzyEnrich, type FuzzyResult } from '../services/fuzzy-enrich.js';
 import { createJob, finishJob, getJob, jobView, updateFile } from '../services/quote-jobs.js';
 import { aiEnabled } from '../services/ai.js';
 import { matchQuote, buildDraft, confirmDraft, lookupDraftCustomer, sha256 } from '../services/quotes.js';
+import { lookupTaxExternal } from '../services/tax-lookup.js';
 
 const UPLOAD_ROOT = process.env.UPLOAD_DIR ?? './uploads';
 
@@ -191,6 +192,35 @@ async function processQuoteFiles(
         draft.warnings.push(looked.warning);
       }
 
+      // Kết quả tra cứu MST từ API ngoài: luôn trả về (kể cả khi khách đã có trong DSKH)
+      // để giao diện đặt cạnh MST/tên/địa chỉ trong báo giá và DSKH cho người dùng đối chiếu.
+      let taxLookup: { taxCode: string; name: string; address: string; status?: string; source: string } | null = null;
+      let taxLookupError: string | null = null;
+      // File không có MST nhưng khách đã khớp trong DSKH (theo tên) -> dùng MST của khách đó để tra.
+      const fileTaxRaw = normalizeTaxCode(parsed.data.buyer_tax_code);
+      const fileTax =
+        fileTaxRaw.length >= 10 ? fileTaxRaw : normalizeTaxCode(draft.customerMatch.customer?.taxCode ?? '');
+      if (process.env.TAX_LOOKUP_ENABLED !== 'false' && fileTax.length >= 10) {
+        if (looked?.info) {
+          taxLookup = looked.info;
+        } else if (looked?.warning) {
+          taxLookupError = looked.warning;
+        } else {
+          const ext = await lookupTaxExternal(fileTax);
+          if (ext.info) {
+            taxLookup = {
+              taxCode: fileTax,
+              name: ext.info.name,
+              address: ext.info.address,
+              status: ext.info.status,
+              source: ext.info.source,
+            };
+          } else if (ext.error) {
+            taxLookupError = ext.error;
+          }
+        }
+      }
+
       if (existingFile) {
         draft.warnings.unshift(
           `File "${f.originalname}" đã được tải lên trước đó (trùng nội dung) — kiểm tra trước khi xác nhận`,
@@ -291,6 +321,8 @@ async function processQuoteFiles(
               }
             : null,
           customerSuggestion,
+          taxLookup,
+          taxLookupError,
         },
       });
     } catch (err) {

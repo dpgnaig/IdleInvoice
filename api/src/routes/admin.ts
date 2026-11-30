@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { and, count, desc, eq, like, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, like, or } from 'drizzle-orm';
+import ExcelJS from 'exceljs';
+import multer from 'multer';
 import { getDb } from '../db/index.js';
 import { auditLogs, customers, invoices, quoteFiles, refreshTokens, taxRegistry, users } from '../db/schema.js';
 import { writeAudit } from '../lib/audit.js';
@@ -18,6 +20,7 @@ import {
 } from '../services/tax-lookup.js';
 import { getTaxRegistry } from '../services/tax-registry.js';
 import { getSyncStatus, triggerTaxRegistrySync } from '../services/tax-registry-sync.js';
+import { readWorkbook } from '../services/excel-import.js';
 
 export type { TaxLookupInfo };
 
@@ -200,6 +203,128 @@ adminRouter.post(
     const started = triggerTaxRegistrySync();
     if (started) writeAudit(req.user!.id, 'sync', 'tax_registry', 'all', {});
     res.status(started ? 202 : 200).json({ started, ...getSyncStatus() });
+  }),
+);
+
+const taxImportUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!/\.xlsx$/i.test(file.originalname)) return cb(new Error('Chỉ chấp nhận file .xlsx'));
+    cb(null, true);
+  },
+});
+
+/** Thứ tự cột của file export; import đọc theo đúng thứ tự này. */
+const TAX_EXPORT_HEADERS = [
+  'Mã số thuế',
+  'Tên',
+  'Địa chỉ',
+  'Tình trạng',
+  'Tên viết tắt',
+  'Tên quốc tế',
+  'Nguồn',
+  'Thời điểm tra cứu',
+];
+
+/** Xuất toàn bộ bảng tax_registry ra .xlsx để mang sang môi trường khác (prod). */
+adminRouter.get(
+  '/tax-registry/export',
+  asyncHandler(async (req, res) => {
+    const rows = getDb().select().from(taxRegistry).orderBy(asc(taxRegistry.taxCode)).all();
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('TaxRegistry');
+    ws.addRow(TAX_EXPORT_HEADERS);
+    for (const r of rows) {
+      const row = ws.addRow([r.taxCode, r.name, r.address, r.status, r.shortName, r.internationalName, r.source, r.fetchedAt]);
+      row.getCell(1).numFmt = '@'; // giữ TEXT cho MST
+    }
+    ws.columns.forEach((c) => {
+      c.width = 30;
+    });
+    writeAudit(req.user!.id, 'export', 'tax_registry', 'all', { count: rows.length });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="TaxRegistry.xlsx"');
+    await wb.xlsx.write(res as unknown as Parameters<typeof wb.xlsx.write>[0]);
+    res.end();
+  }),
+);
+
+/**
+ * Nhập lại file đã xuất từ /tax-registry/export. Thêm MST mới, cập nhật MST đã có nếu bản trong file
+ * mới hơn (theo thời điểm tra cứu); bản trong DB mới hơn hoặc bằng thì giữ nguyên.
+ */
+adminRouter.post(
+  '/tax-registry/import',
+  taxImportUpload.single('file'),
+  asyncHandler(async (req, res) => {
+    if (!req.file) throw badRequest('Vui lòng chọn file Excel');
+    const sheet = (await readWorkbook(req.file.buffer))[0];
+    if (!sheet || sheet.rows.length === 0) throw badRequest('File không có dữ liệu');
+
+    const db = getDb();
+    const existing = new Map(
+      db
+        .select({ taxCode: taxRegistry.taxCode, fetchedAt: taxRegistry.fetchedAt })
+        .from(taxRegistry)
+        .all()
+        .map((r) => [r.taxCode, r.fetchedAt] as const),
+    );
+    const now = new Date().toISOString();
+    const seen = new Set<string>();
+    const issues: { rowNumber: number; reason: string }[] = [];
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
+    let invalid = 0;
+
+    db.transaction((tx) => {
+      sheet.rows.forEach((r, idx) => {
+        const cell = (i: number) => (r.cells[i] ?? '').trim();
+        if (idx === 0 && /m[ãa]\s*s[ốo]\s*thu[ếe]|^mst$/i.test(cell(0))) return; // dòng tiêu đề
+
+        const taxCode = normalizeTaxCode(cell(0));
+        const name = cell(1);
+        if (!/^\d{10}(-?\d{3})?$/.test(taxCode) || !name) {
+          invalid++;
+          if (issues.length < 20) issues.push({ rowNumber: r.rowNumber, reason: 'Thiếu hoặc sai MST/tên' });
+          return;
+        }
+        if (seen.has(taxCode)) {
+          skipped++;
+          if (issues.length < 20) issues.push({ rowNumber: r.rowNumber, reason: `MST ${taxCode} bị trùng trong file` });
+          return;
+        }
+        seen.add(taxCode);
+
+        const t = Date.parse(cell(7));
+        const fetchedAt = Number.isNaN(t) ? now : new Date(t).toISOString();
+        const prev = existing.get(taxCode);
+        if (prev && prev >= fetchedAt) {
+          skipped++;
+          return;
+        }
+        const values = {
+          name,
+          address: cell(2),
+          status: cell(3),
+          shortName: cell(4),
+          internationalName: cell(5),
+          source: cell(6) || 'import',
+          fetchedAt,
+          updatedAt: now,
+        };
+        tx.insert(taxRegistry)
+          .values({ taxCode, ...values })
+          .onConflictDoUpdate({ target: taxRegistry.taxCode, set: values })
+          .run();
+        if (prev) updated++;
+        else added++;
+      });
+    });
+
+    writeAudit(req.user!.id, 'import', 'tax_registry', 'all', { added, updated, skipped, invalid });
+    res.json({ total: added + updated + skipped + invalid, added, updated, skipped, invalid, issues });
   }),
 );
 

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/components/ui/sonner';
-import { Bot, KeyRound, Loader2, Pencil, RefreshCw, ScrollText, Search, Shield, Trash2 } from 'lucide-react';
+import { Bot, Download, KeyRound, Loader2, Pencil, RefreshCw, ScrollText, Search, Shield, Trash2, Upload } from 'lucide-react';
 import { api, apiErrorMessage } from '@/lib/api';
 import { endpoints } from '@/lib/endpoints';
 import { useAuth } from '@/lib/auth';
@@ -13,6 +13,7 @@ import { SegmentedControl } from '@/components/ui/toolbar';
 import { Pagination } from '@/components/ui/pagination';
 import { useAutoPageSize } from '@/lib/use-auto-page-size';
 import { formatDate } from '@/lib/utils';
+import { downloadXlsx } from '@/lib/download';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -258,6 +259,43 @@ function TaxSyncPanel() {
     onError: (e) => toast.error(apiErrorMessage(e)),
   });
 
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [exporting, setExporting] = useState(false);
+  const importFile = useMutation({
+    mutationFn: async (file: File) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await api.post<{
+        total: number;
+        added: number;
+        updated: number;
+        skipped: number;
+        invalid: number;
+      }>(endpoints.admin.taxImport, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      return data;
+    },
+    onSuccess: (d) => {
+      toast.success(
+        `Đã nhập: thêm ${d.added}, cập nhật ${d.updated}, bỏ qua ${d.skipped}${d.invalid ? `, lỗi ${d.invalid}` : ''}`,
+      );
+      void qc.invalidateQueries({ queryKey: ['tax-sync'] });
+    },
+    onError: (e) => toast.error(apiErrorMessage(e)),
+    onSettled: () => {
+      if (fileRef.current) fileRef.current.value = '';
+    },
+  });
+  const exportXlsx = async () => {
+    setExporting(true);
+    try {
+      await downloadXlsx(endpoints.admin.taxExport, 'TaxRegistry.xlsx');
+    } catch (e) {
+      toast.error(apiErrorMessage(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const d = st.data;
   const running = Boolean(d?.running);
   const estMinutes = d ? Math.ceil((d.customers * d.delayMs) / 60000) : 0;
@@ -303,7 +341,25 @@ function TaxSyncPanel() {
         </div>
       )}
 
-      <div className="mt-4 flex justify-end">
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".xlsx"
+          className="sr-only"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) importFile.mutate(f);
+          }}
+        />
+        <Button variant="outline" disabled={exporting} onClick={() => void exportXlsx()}>
+          {exporting ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Download className="mr-1 h-3.5 w-3.5" />}
+          Xuất Excel
+        </Button>
+        <Button variant="outline" disabled={importFile.isPending} onClick={() => fileRef.current?.click()}>
+          {importFile.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Upload className="mr-1 h-3.5 w-3.5" />}
+          Nhập Excel
+        </Button>
         <Button disabled={running || start.isPending} onClick={() => start.mutate()}>
           {running || start.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
           Chạy đồng bộ ngay
