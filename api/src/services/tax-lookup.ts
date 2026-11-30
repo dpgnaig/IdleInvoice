@@ -38,7 +38,8 @@ export async function lookupTaxExternal(taxCode: string): Promise<TaxLookupResul
   if (cached && Date.now() - cached.at < TAX_CACHE_TTL) return cached.value;
 
   const value = await fetchTaxInfo(taxCode);
-  TAX_CACHE.set(taxCode, { at: Date.now(), value });
+  // Chỉ cache kết quả chắc chắn (có thông tin hoặc "không tìm thấy"); lỗi tạm thời (timeout, 429, mất kết nối) thì không.
+  if (!value.error) TAX_CACHE.set(taxCode, { at: Date.now(), value });
   if (value.info) {
     try {
       saveTaxRegistry(value.info);

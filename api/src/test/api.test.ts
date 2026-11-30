@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { setupTestEnv } from './helpers.js';
 
@@ -441,6 +441,12 @@ describe('tra cứu MST (VietQR)', () => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
+
+  // Test này mock VietQR, nên không để DNV_API_KEY / TAX_LOOKUP_URL từ api/.env làm đổi nguồn tra cứu.
+  beforeEach(() => {
+    delete process.env.DNV_API_KEY;
+    delete process.env.TAX_LOOKUP_URL;
+  });
 
   afterAll(() => {
     vi.unstubAllGlobals();

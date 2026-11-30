@@ -217,8 +217,12 @@ async function processQuoteFiles(
             };
           } else if (ext.error) {
             taxLookupError = ext.error;
+          } else {
+            taxLookupError = `Không tìm thấy MST ${fileTax} trên dịch vụ tra cứu`;
           }
         }
+      } else if (process.env.TAX_LOOKUP_ENABLED !== 'false') {
+        taxLookupError = 'File báo giá không có MST và chưa khớp khách nào trong DSKH nên chưa tra cứu được';
       }
 
       if (existingFile) {
