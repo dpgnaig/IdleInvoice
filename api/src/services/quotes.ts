@@ -26,6 +26,8 @@ export interface DraftLine {
   unitPrice: number | null;
   amount: number | null;
   taxRate: number | 'KCT' | 'KKKNT';
+  /** Thuế suất lấy từ đâu: dòng báo giá, ghi nhớ theo công ty, lịch sử bán, hoặc thuế chung. */
+  taxSource?: 'line' | 'alias' | 'history_customer' | 'history_any' | 'default';
 }
 
 export interface DraftQuote {
@@ -182,9 +184,93 @@ export function buildDraft(
     warnings: [...parsed.warnings],
   };
 
-  return finalizeDraft(ai ? { ...applyAi(draft, ai), ai: ai.status } : draft, customerTax);
+  const enriched = ai ? { ...applyAi(draft, ai), ai: ai.status } : draft;
+  return finalizeDraft(applyRememberedTax(enriched, customerId, customerTax), customerTax);
 }
 
+const STANDARD_RATES = [0, 0.05, 0.08, 0.1];
+
+type RememberedTax = { rate: number | 'KCT' | 'KKKNT'; source: 'alias' | 'history_customer' | 'history_any' };
+
+/**
+ * Thuế suất đã biết của một mặt hàng:
+ *  1. Đã ghi nhớ cho công ty này: cùng model (alias) trỏ đúng sản phẩm này và có đủ thuế suất.
+ *  2. Không có thì lấy từ lịch sử bán (sales_history) theo mã hàng: của chính khách trước, rồi khách khác.
+ */
+export function rememberedTaxOf(
+  customerId: number | null,
+  customerTax: string | null,
+  productId: number,
+  productCode: string,
+  model: string,
+): RememberedTax | null {
+  const raw = getRawDb();
+  const aliasKey = normalizeCode(model);
+  if (customerId != null && aliasKey) {
+    const a = raw
+      .prepare(
+        `SELECT tax_rate, tax_rate_code FROM product_aliases
+         WHERE customer_id = ? AND alias_text = ? AND product_id = ? AND (tax_rate IS NOT NULL OR tax_rate_code IS NOT NULL)
+         LIMIT 1`,
+      )
+      .get(customerId, aliasKey, productId) as { tax_rate: number | null; tax_rate_code: string | null } | undefined;
+    if (a) {
+      const code = a.tax_rate_code;
+      if (code === 'KCT' || code === 'KKKNT') return { rate: code, source: 'alias' };
+      if (a.tax_rate != null) return { rate: a.tax_rate, source: 'alias' };
+    }
+  }
+  if (!productCode) return null;
+  if (customerTax) {
+    const h = raw
+      .prepare(
+        `SELECT tax_rate FROM sales_history
+         WHERE customer_tax_code = ? AND code_key(product_code) = code_key(?)
+         ORDER BY invoice_date DESC, id DESC LIMIT 1`,
+      )
+      .get(customerTax, productCode) as { tax_rate: number } | undefined;
+    if (h) return { rate: h.tax_rate, source: 'history_customer' };
+  }
+  const any = raw
+    .prepare(
+      `SELECT tax_rate FROM sales_history WHERE code_key(product_code) = code_key(?)
+       ORDER BY invoice_date DESC, id DESC LIMIT 1`,
+    )
+    .get(productCode) as { tax_rate: number } | undefined;
+  return any ? { rate: any.tax_rate, source: 'history_any' } : null;
+}
+
+/**
+ * Thuế suất theo báo giá luôn đứng đầu: thuế riêng của dòng, hoặc một thuế chung chuẩn (0/5/8/10%) khi
+ * không dòng nào có thuế riêng. Chỉ khi báo giá không cho biết thuế của dòng (không có thuế chung, thuế
+ * chung không chuẩn, hoặc chỉ một số dòng có thuế riêng) mới tra thuế đã lưu theo công ty + model, rồi
+ * lịch sử bán theo mã hàng. Khi dùng thuế báo giá mà dữ liệu đã biết khác thì chỉ cảnh báo.
+ */
+function applyRememberedTax(draft: DraftQuote, customerId: number | null, customerTax: string | null): DraftQuote {
+  const headerRate = draft.parsed.tax_rate;
+  const noLineRates = !draft.parsed.lines.some((l) => l.tax_rate != null);
+  const headerIsClean = headerRate != null && STANDARD_RATES.some((r) => Math.abs(r - headerRate) < 0.0005);
+  const keepHeader = noLineRates && headerIsClean;
+  const warnings = [...draft.warnings];
+
+  const lines = draft.lines.map((dl) => {
+    if (dl.parsed.tax_rate != null) return { ...dl, taxSource: 'line' as const };
+    const p = dl.productMatch.product;
+    const known = p ? rememberedTaxOf(customerId, customerTax, p.id, p.code, dl.parsed.model ?? '') : null;
+    if (!known) return { ...dl, taxSource: 'default' as const };
+    if (keepHeader) {
+      if (known.rate !== dl.taxRate) {
+        const fmt = (r: number | string) => (typeof r === 'number' ? `${+(r * 100).toFixed(2)}%` : r);
+        warnings.push(
+          `Dòng "${dl.parsed.name.slice(0, 30)}": thuế báo giá ${fmt(dl.taxRate)} khác thuế đã dùng trước đây cho mã ${p!.code} (${fmt(known.rate)})`,
+        );
+      }
+      return { ...dl, taxSource: 'default' as const };
+    }
+    return { ...dl, taxRate: known.rate, taxSource: known.source };
+  });
+  return { ...draft, lines, warnings };
+}
 export interface TaxLookupDraft {
   customerMatch: CustomerMatch;
   /** Thông tin đăng ký lấy từ VietQR — caller tự quyết định thêm vào DSKH. */
@@ -415,11 +501,14 @@ export function confirmDraft(payload: ConfirmPayload, createdBy: number, parsed:
         const alias = normalizeCode(l.aliasText ?? '');
         if (alias) {
           // Nhớ theo công ty; chọn lại hàng khác cho cùng model thì cập nhật alias của công ty đó.
+          const dbTax = taxToDb(l.taxRate);
+          const taxCode = l.taxRate === 'KCT' || l.taxRate === 'KKKNT' ? l.taxRate : null;
           raw.prepare(
-            `INSERT INTO product_aliases (created_at, updated_at, customer_id, alias_text, product_id)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(customer_id, alias_text) DO UPDATE SET product_id = excluded.product_id, updated_at = excluded.updated_at`,
-          ).run(now, now, payload.customerId, alias, l.productId);
+            `INSERT INTO product_aliases (created_at, updated_at, customer_id, alias_text, product_id, tax_rate, tax_rate_code)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(customer_id, alias_text) DO UPDATE SET product_id = excluded.product_id,
+               tax_rate = excluded.tax_rate, tax_rate_code = excluded.tax_rate_code, updated_at = excluded.updated_at`,
+          ).run(now, now, payload.customerId, alias, l.productId, taxCode ? null : dbTax, taxCode);
         }
       }
     });

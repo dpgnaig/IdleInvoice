@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 const base = {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -77,6 +77,22 @@ export const taxRegistry = sqliteTable('tax_registry', {
   fetchedAt: text('fetched_at').notNull(),
 });
 
+/** Kết quả tra MST theo từng nguồn (casso / vietqr / doanhnghiep.vn / custom), mỗi cặp MST + nguồn một dòng. */
+export const taxRegistrySources = sqliteTable(
+  'tax_registry_sources',
+  {
+    ...base,
+    taxCode: text('tax_code').notNull(),
+    source: text('source').notNull(),
+    name: text('name').notNull(),
+    address: text('address').notNull().default(''),
+    status: text('status').notNull().default(''),
+    shortName: text('short_name').notNull().default(''),
+    internationalName: text('international_name').notNull().default(''),
+    fetchedAt: text('fetched_at').notNull(),
+  },
+  (t) => ({ taxSourceUq: uniqueIndex('tax_registry_sources_tax_source_uq').on(t.taxCode, t.source) }),
+);
 export const products = sqliteTable(
   'products',
   {
@@ -96,6 +112,9 @@ export const productAliases = sqliteTable('product_aliases', {
   productId: integer('product_id')
     .notNull()
     .references(() => products.id, { onDelete: 'cascade' }),
+  /** Thuế suất ghi nhớ cùng sản phẩm của công ty này (NULL = chưa ghi nhớ). */
+  taxRate: real('tax_rate'),
+  taxRateCode: text('tax_rate_code'),
 });
 
 export const customerAliases = sqliteTable('customer_aliases', {

@@ -19,6 +19,11 @@ if [ ! -f "$DIR/api/dist/index.js" ]; then
   exit 1
 fi
 
+if [ ! -f "$DIR/api/TempLaploHD_CA2.xlsx" ]; then
+  echo "Thiếu $DIR/api/TempLaploHD_CA2.xlsx (file mẫu xuất Excel). Chạy deploy/package.ps1 trước."
+  exit 1
+fi
+
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new)
 if [ -n "$KEY" ]; then
   SSH_OPTS+=(-i "$KEY")
@@ -53,10 +58,17 @@ OLD_PY_HASH=$(cat "$APP/parser/.deps.sha256" 2>/dev/null || true)
 
 sudo systemctl stop idleinvoice-api
 
+# Sao lưu DB trước khi code mới chạy migration (giữ 5 bản gần nhất).
+if [ -f "$APP/api/data/app.db" ]; then
+  mkdir -p "$APP/api/data/backup"
+  cp "$APP/api/data/app.db" "$APP/api/data/backup/app-$(date +%Y%m%d-%H%M%S).db"
+  ls -1t "$APP/api/data/backup"/app-*.db | tail -n +6 | xargs -r rm -f
+fi
+
 # Chỉ thay phần code. Không đụng .env, data/, uploads/, node_modules/, .venv/.
 rm -rf "$APP/api/dist" "$APP/parser/app"
 cp -r "$SRC/api/dist" "$APP/api/dist"
-cp "$SRC/api/package.json" "$SRC/api/package-lock.json" "$APP/api/"
+cp "$SRC/api/package.json" "$SRC/api/package-lock.json" "$SRC/api/TempLaploHD_CA2.xlsx" "$APP/api/"
 cp -r "$SRC/parser/app" "$APP/parser/app"
 cp "$SRC/parser/requirements.txt" "$APP/parser/"
 
@@ -69,6 +81,9 @@ else
   echo "==> Node dependencies không đổi, bỏ qua npm ci"
 fi
 mkdir -p data uploads
+
+# rapidocr (opencv) cần libGL/glib trên Ubuntu server; thiếu thì OCR PDF scan tự tắt.
+dpkg -s libgl1 libglib2.0-0 >/dev/null 2>&1 || sudo apt-get install -y libgl1 libglib2.0-0
 
 cd "$APP/parser"
 [ -d .venv ] || python3 -m venv .venv

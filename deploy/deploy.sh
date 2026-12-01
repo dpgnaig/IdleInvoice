@@ -49,7 +49,7 @@ if ! command -v node >/dev/null || [ "$(node -v | cut -d. -f1 | tr -d v)" -lt 20
 fi
 
 sudo apt-get update
-sudo apt-get install -y curl python3 python3-venv python3-pip git iptables-persistent debian-keyring debian-archive-keyring apt-transport-https gpg
+sudo apt-get install -y curl python3 python3-venv python3-pip git iptables-persistent debian-keyring debian-archive-keyring apt-transport-https gpg libgl1 libglib2.0-0
 
 if ! command -v caddy >/dev/null; then
   curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg

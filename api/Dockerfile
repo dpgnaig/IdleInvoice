@@ -33,6 +33,8 @@ COPY --from=api-build /app/node_modules ./node_modules
 COPY --from=api-build /app/dist ./dist
 COPY --from=api-build /app/package.json ./package.json
 COPY --from=web-build /web/dist ./public
+# File mẫu xuất Excel hóa đơn (API đọc ở cwd /app, hoặc đặt INVOICE_TEMPLATE_PATH)
+COPY TempLaploHD_CA2.xlsx ./TempLaploHD_CA2.xlsx
 RUN mkdir -p /data /app/uploads && chown -R node:node /data /app/uploads
 USER node
 EXPOSE 3000

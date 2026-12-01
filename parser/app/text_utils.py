@@ -208,7 +208,14 @@ def classify_total(label: str) -> str | None:
         return None
     if re.search(r"\btong\b.*\d\s*(mm|cm|met|kg|m)\b", n):
         return None
-    if "chua bao gom vat" in n or "truoc vat" in n or "khong bao gom vat" in n or "truoc thue" in n:
+    if (
+        "chua bao gom vat" in n
+        or "truoc vat" in n
+        or "khong bao gom vat" in n
+        or "truoc thue" in n
+        or "chua bao gom thue" in n
+        or "khong bao gom thue" in n
+    ):
         return "subtotal"
     # "TỔNG GIÁ SAU THUẾ" / "Thành tiền sau VAT" là tổng thanh toán, không phải
     # dòng tiền thuế (nhãn có chữ "thuế" nên nếu không bắt ở đây sẽ bị xếp vào vat).
@@ -216,8 +223,9 @@ def classify_total(label: str) -> str | None:
         return "total"
     if "thanh tien" in n or "tong cong" in n or "tong thanh toan" in n or "tong tien thanh toan" in n:
         return "total"
-    # "Tổng giá trị đã bao gồm VAT" là tổng thanh toán, không phải dòng thuế
-    if "bao gom vat" in n:
+    # "Tổng giá trị đã bao gồm VAT" / "(Đã bao gồm thuế VAT)" là tổng thanh toán,
+    # không phải dòng thuế
+    if "bao gom vat" in n or "bao gom thue" in n:
         return "total"
     if "vat" in n or "thue" in n:
         return "vat"

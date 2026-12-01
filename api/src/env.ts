@@ -12,7 +12,10 @@ const envSchema = z.object({
   REGISTRATION_MODE: z.enum(['open', 'approval', 'closed']).default('approval'),
   SERVE_WEB: z.string().optional(),
   TAX_LOOKUP_ENABLED: z.string().optional(),
-  /** Khoá doanhnghiep.vn (dnv_...) — có khoá thì dùng làm nguồn chính, VietQR làm dự phòng. */
+  /** Casso (open.casso.vn): có cả hai thì tra MST bằng Casso đầu tiên, rồi VietQR, rồi doanhnghiep.vn. */
+  CASSO_APP_ID: z.string().optional(),
+  CASSO_APP_SECRET: z.string().optional(),
+  /** Khoá doanhnghiep.vn (dnv_...) — có khoá thì dùng làm nguồn dự phòng cuối (sau Casso, VietQR). */
   DNV_API_KEY: z.string().optional(),
   /** 'false' để tắt cron tra MST 20:00 GMT+7. */
   TAX_SYNC_ENABLED: z.string().optional(),

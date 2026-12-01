@@ -323,9 +323,15 @@ describe('invoices + export Excel', () => {
     const ExcelJS = (await import('exceljs')).default;
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(res.body as unknown as ArrayBuffer);
-    const ws = wb.getWorksheet('mẫu hđ');
+    const ws = wb.worksheets[0];
     expect(ws).toBeTruthy();
-    const header = (ws!.getRow(1).values as unknown[]).slice(1);
+    // Dùng file mẫu TempLaploHD_CA2.xlsx: giữ bảng chú giải S:T và ô gộp, dữ liệu mẫu A:R đã bị thay
+    expect(ws!.name).toBe('Sheet1');
+    expect(ws!.getCell('S1').value).toBe('Tính chất hàng hóa');
+    expect(ws!.model.merges).toContain('S1:T1');
+    expect(ws!.getCell('S10').value).toBe('Các loại thuế suất');
+    expect(JSON.stringify(ws!.getRow(7).values)).not.toContain('Techcombank');
+    const header = (ws!.getRow(1).values as unknown[]).slice(1, 19);
     expect(header).toEqual([
       'Masothue', 'Tennguoimua', 'Tencongty', 'Diachi', 'Email', 'Sotaikhoan',
       'MaDL', 'Nganhang', 'HinhthucTT', 'MaSP', 'TenSP', 'Tinhchathanghoa',
@@ -342,7 +348,7 @@ describe('invoices + export Excel', () => {
     expect(row2.getCell(16).numFmt).toBe('@');
     // hóa đơn 2 ở dòng 4 (dòng 3 trắng)
     const row3 = ws!.getRow(3);
-    const row3Values = (row3.values as unknown[]) ?? [];
+    const row3Values = ((row3.values as unknown[]) ?? []).slice(1, 19); // chỉ A:R, S:T là chú giải của template
     expect(row3Values.filter((v) => v !== undefined && v !== null).length).toBe(0);
     const row4 = ws!.getRow(4);
     expect(row4.getCell(16).value).toBe('KCT');
@@ -445,6 +451,8 @@ describe('tra cứu MST (VietQR)', () => {
   // Test này mock VietQR, nên không để DNV_API_KEY / TAX_LOOKUP_URL từ api/.env làm đổi nguồn tra cứu.
   beforeEach(() => {
     delete process.env.DNV_API_KEY;
+    delete process.env.CASSO_APP_ID;
+    delete process.env.CASSO_APP_SECRET;
     delete process.env.TAX_LOOKUP_URL;
   });
 

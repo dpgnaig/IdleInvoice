@@ -1,0 +1,4 @@
+# Script/cấu hình chạy trên Ubuntu phải là LF, kể cả khi checkout trên Windows
+*.sh text eol=lf
+*.service text eol=lf
+deploy/Caddyfile.tmpl text eol=lf

@@ -18,7 +18,7 @@ import {
   TAX_CACHE,
   type TaxLookupInfo,
 } from '../services/tax-lookup.js';
-import { getTaxRegistry } from '../services/tax-registry.js';
+import { getTaxRegistry, getTaxSources } from '../services/tax-registry.js';
 import { getSyncStatus, triggerTaxRegistrySync } from '../services/tax-registry-sync.js';
 import { readWorkbook } from '../services/excel-import.js';
 
@@ -381,6 +381,14 @@ customersAdminExtras.get(
         source: row.source,
         fetchedAt: row.fetchedAt,
       },
+      sources: getTaxSources(row.taxCode).map((s) => ({
+        source: s.source,
+        taxCode: s.taxCode,
+        name: s.name,
+        address: s.address,
+        status: s.status,
+        fetchedAt: s.fetchedAt,
+      })),
     });
   }),
 );

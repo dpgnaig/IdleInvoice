@@ -18,7 +18,7 @@ import { fuzzyEnrich, type FuzzyResult } from '../services/fuzzy-enrich.js';
 import { createJob, finishJob, getJob, jobView, updateFile } from '../services/quote-jobs.js';
 import { aiEnabled } from '../services/ai.js';
 import { matchQuote, buildDraft, confirmDraft, lookupDraftCustomer, sha256 } from '../services/quotes.js';
-import { lookupTaxExternal } from '../services/tax-lookup.js';
+import { lookupTaxExternal, lookupTaxAllSources, type TaxSourceResult } from '../services/tax-lookup.js';
 
 const UPLOAD_ROOT = process.env.UPLOAD_DIR ?? './uploads';
 
@@ -201,6 +201,7 @@ async function processQuoteFiles(
       // để giao diện đặt cạnh MST/tên/địa chỉ trong báo giá và DSKH cho người dùng đối chiếu.
       let taxLookup: { taxCode: string; name: string; address: string; status?: string; source: string } | null = null;
       let taxLookupError: string | null = null;
+      let taxLookupSources: TaxSourceResult[] = [];
       // File không có MST nhưng khách đã khớp trong DSKH (theo tên) -> dùng MST của khách đó để tra.
       const fileTaxRaw = normalizeTaxCode(parsed.data.buyer_tax_code);
       const fileTax =
@@ -228,6 +229,10 @@ async function processQuoteFiles(
         }
       } else if (process.env.TAX_LOOKUP_ENABLED !== 'false') {
         taxLookupError = 'File báo giá không có MST và chưa khớp khách nào trong DSKH nên chưa tra cứu được';
+      }
+
+      if (process.env.TAX_LOOKUP_ENABLED !== 'false' && fileTax.length >= 10) {
+        taxLookupSources = await lookupTaxAllSources(fileTax);
       }
 
       if (existingFile) {
@@ -332,6 +337,7 @@ async function processQuoteFiles(
           customerSuggestion,
           taxLookup,
           taxLookupError,
+          taxLookupSources,
         },
       });
     } catch (err) {

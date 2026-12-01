@@ -19,6 +19,7 @@ import SalesHistoryPage from '@/pages/sales-history';
 import InvoicesPage from '@/pages/invoices';
 import InvoiceDetailPage from '@/pages/invoice-detail';
 import AdminPage from '@/pages/admin';
+import QuoteOriginalPage from '@/pages/quote-original';
 
 function FullPageLoader() {
   return (
@@ -77,6 +78,16 @@ function InnerRoutes() {
       <Route path="/setup" element={<SetupPage />} />
       <Route path="/login" element={loading ? <FullPageLoader /> : user ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route path="/register" element={loading ? <FullPageLoader /> : user ? <Navigate to="/" replace /> : <RegisterPage />} />
+
+      {/* Cửa sổ xem file gốc: không bọc AppShell để chiếm trọn cửa sổ popup */}
+      <Route
+        path="/quotes/original/:fileHash"
+        element={
+          <RequireAuth>
+            <QuoteOriginalPage />
+          </RequireAuth>
+        }
+      />
 
       <Route
         element={

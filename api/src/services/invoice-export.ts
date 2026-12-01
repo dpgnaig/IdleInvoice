@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 
@@ -25,11 +27,23 @@ export interface ExportInvoice {
   lines: ExportInvoiceLine[];
 }
 
-const HEADER = [
-  'Masothue', 'Tennguoimua', 'Tencongty', 'Diachi', 'Email', 'Sotaikhoan',
-  'MaDL', 'Nganhang', 'HinhthucTT', 'MaSP', 'TenSP', 'Tinhchathanghoa',
-  'Donvitinh', 'Soluong', 'Dongia', 'ThueGTGT', 'CCCD', 'MaQHNS',
-];
+/** Số cột dữ liệu của template (Masothue ... MaQHNS = A..R); cột S:T là bảng chú giải, không đụng tới. */
+const DATA_COLS = 18;
+/** Hàng mẫu dùng làm chuẩn định dạng cho mọi hàng dữ liệu (hàng trống, định dạng sạch). */
+const STYLE_ROW = 4;
+const TEMPLATE_NAME = 'TempLaploHD_CA2.xlsx';
+
+/** Đường dẫn template: INVOICE_TEMPLATE_PATH, hoặc file cạnh thư mục chạy API (Docker), hoặc ở gốc repo (dev). */
+function templatePath(): string {
+  const candidates = [
+    process.env.INVOICE_TEMPLATE_PATH,
+    resolve(process.cwd(), TEMPLATE_NAME),
+    resolve(process.cwd(), '..', TEMPLATE_NAME),
+  ].filter((p): p is string => Boolean(p));
+  const found = candidates.find((p) => existsSync(p));
+  if (!found) throw new Error(`Không tìm thấy file mẫu xuất Excel ${TEMPLATE_NAME} (đã thử: ${candidates.join(', ')})`);
+  return found;
+}
 
 /** ThueGTGT xuất dạng chữ ("8%", "KCT", "KKKNT"), không phải số. */
 function taxText(v: number | string): string {
@@ -39,17 +53,39 @@ function taxText(v: number | string): string {
   return `${Math.round(pct * 100) / 100}%`;
 }
 
-/** Ghi sheet "mẫu hđ" đúng mẫu import: dòng 1 là header; mỗi dòng hàng lặp lại
- *  đầy đủ thông tin khách; giữa các hóa đơn chèn 1 dòng trắng. */
+/**
+ * Điền dữ liệu vào file mẫu TempLaploHD_CA2.xlsx (nạp từ đĩa mỗi lần xuất, không sửa file gốc, không dựng
+ * workbook mới): xóa dữ liệu mẫu ở A:R, giữ nguyên header, định dạng, cột S:T (chú giải) và ô gộp.
+ * Mỗi dòng hàng lặp đầy đủ thông tin khách; giữa các hóa đơn chèn 1 dòng trống.
+ */
 export async function exportInvoicesXlsx(invs: ExportInvoice[], res: Response): Promise<void> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'IdleInvoice';
-  const ws = wb.addWorksheet('mẫu hđ');
-  ws.addRow(HEADER);
+  await wb.xlsx.load(readFileSync(templatePath()) as unknown as ArrayBuffer);
+  const ws = wb.worksheets[0];
+  if (!ws) throw new Error('File mẫu xuất Excel không có sheet nào');
+
+  // Chụp định dạng chuẩn từng cột trước khi xóa dữ liệu mẫu
+  const styles = Array.from({ length: DATA_COLS }, (_, i) => structuredClone(ws.getRow(STYLE_ROW).getCell(i + 1).style));
+
+  // Xóa dữ liệu mẫu (chỉ giá trị, giữ định dạng) ở A:R từ hàng 2
+  for (let r = 2; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r);
+    for (let c = 1; c <= DATA_COLS; c++) row.getCell(c).value = null;
+  }
+
+  let rowNo = 2;
+  const put = (values: Array<string | number | null>) => {
+    const row = ws.getRow(rowNo++);
+    for (let c = 0; c < DATA_COLS; c++) {
+      const cell = row.getCell(c + 1);
+      cell.value = values[c] ?? null;
+      cell.style = structuredClone(styles[c]!);
+    }
+  };
 
   invs.forEach((inv, invIdx) => {
     inv.lines.forEach((l) => {
-      const row = ws.addRow([
+      put([
         inv.customer.taxCode,
         inv.customer.buyerName,
         inv.customer.name,
@@ -65,28 +101,12 @@ export async function exportInvoicesXlsx(invs: ExportInvoice[], res: Response): 
         l.unit,
         l.qty,
         l.unitPrice,
-        '', // ThueGTGT set riêng ở dưới
+        taxText(l.taxRate),
         '',
         inv.customer.budgetUnitCode,
       ]);
-      // Cột text giữ dạng text (MST, mã SP, tính chất...)
-      row.getCell(1).numFmt = '@';
-      row.getCell(10).numFmt = '@';
-      row.getCell(12).numFmt = '@';
-      row.getCell(6).numFmt = '@';
-      // Số lượng / đơn giá định dạng #,##0
-      row.getCell(14).numFmt = '#,##0';
-      row.getCell(15).numFmt = '#,##0';
-      // Thuế: ghi dạng chữ "8%" (ô text)
-      const c16 = row.getCell(16);
-      c16.value = taxText(l.taxRate);
-      c16.numFmt = '@';
     });
-    if (invIdx < invs.length - 1) ws.addRow(new Array(HEADER.length).fill(null)); // 1 dòng trắng
-  });
-
-  ws.columns.forEach((c) => {
-    c.width = Math.max(12, Math.min(45, (c.width ?? 12) + 4));
+    if (invIdx < invs.length - 1) put([]); // 1 dòng trống
   });
 
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

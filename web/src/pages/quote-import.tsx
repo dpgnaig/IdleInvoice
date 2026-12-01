@@ -29,7 +29,7 @@ import jsPreviewExcel from '@js-preview/excel';
 import '@js-preview/excel/lib/index.css';
 
 interface PreviewSheet { name: string; rows: string[][] }
-interface PreviewDoc { kind: 'excel' | 'word' | 'pdf' | string; sheets: PreviewSheet[]; paragraphs: string[] }
+export interface PreviewDoc { kind: 'excel' | 'word' | 'pdf' | string; sheets: PreviewSheet[]; paragraphs: string[] }
 
 interface MatchCandidate { id: number; code: string; name: string; unit: string; score?: number; reason?: string }
 interface ParsedLine {
@@ -66,6 +66,8 @@ interface Draft {
   /** Kết quả tra cứu MST từ API ngoài, để đối chiếu với báo giá/DSKH. */
   taxLookup?: { taxCode: string; name: string; address: string; status?: string; source: string } | null;
   taxLookupError?: string | null;
+  /** Kết quả tra MST theo từng nguồn (tab). */
+  taxLookupSources?: Array<{ source: string; info?: { taxCode: string; name: string; address: string; status?: string; source: string }; error?: string; notFound?: boolean; fromDb?: boolean; fetchedAt?: string }>;
   parsed?: {
     buyerName: string; buyerTaxCode: string; quoteNo: string; quoteDate: string;
     declaredSubtotal: number | null; declaredVat: number | null; declaredTotal: number | null;
@@ -106,6 +108,7 @@ interface EditableDraft {
   customerSuggestion: { taxCode: string; name: string; address: string; status?: string } | null;
   taxLookup: { taxCode: string; name: string; address: string; status?: string; source: string } | null;
   taxLookupError: string | null;
+  taxLookupSources: Array<{ source: string; info?: { taxCode: string; name: string; address: string; status?: string; source: string }; error?: string; notFound?: boolean; fromDb?: boolean; fetchedAt?: string }>;
   aiNotes: string[];
   /** Provider/model AI đã thực sự trả lời cho file này. */
   aiProviders: string[];
@@ -560,9 +563,30 @@ export default function QuoteImportPage() {
 }
 
 /** Kết quả tra cứu MST từ API ngoài, đặt cạnh khách đang chọn để đối chiếu MST, tên và địa chỉ. */
+const TAX_SOURCE_LABEL: Record<string, string> = {
+  casso: 'Casso',
+  vietqr: 'VietQR',
+  'doanhnghiep.vn': 'doanhnghiep.vn',
+  custom: 'Tùy chỉnh',
+};
+
 function TaxLookupCard({ draft, onAdd }: { draft: EditableDraft; onAdd?: () => void }) {
   const t = draft.taxLookup;
-  if (!t && !draft.taxLookupError) return null;
+  // Không có kết quả theo nguồn (dữ liệu cũ) thì dựng một tab duy nhất từ kết quả đơn.
+  const sources = useMemo(
+    () =>
+      draft.taxLookupSources.length > 0
+        ? draft.taxLookupSources
+        : t
+          ? [{ source: t.source, info: t }]
+          : [],
+    [draft.taxLookupSources, t],
+  );
+  const [picked, setPicked] = useState<string | null>(null);
+  if (!t && !draft.taxLookupError && sources.length === 0) return null;
+
+  const active = sources.find((s) => s.source === picked) ?? sources.find((s) => s.info) ?? sources[0];
+  const info = active?.info;
   const fold = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
   const cust = draft.customer;
   const mark = (same: boolean) =>
@@ -575,11 +599,13 @@ function TaxLookupCard({ draft, onAdd }: { draft: EditableDraft; onAdd?: () => v
         <AlertTriangle className="h-3 w-3 shrink-0" /> khác khách đã chọn
       </span>
     );
+  const dot = (s: (typeof sources)[number]) =>
+    s.info && !s.fromDb ? 'bg-emerald-500' : s.info || s.error ? 'bg-amber-500' : 'bg-muted-foreground/40';
   return (
     <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2 text-xs">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1 font-medium">
-          <Building2 className="h-3 w-3" /> Tra cứu MST từ API{t?.source ? ` (${t.source})` : ''}
+          <Building2 className="h-3 w-3" /> Tra cứu MST từ API
         </span>
         {onAdd && (
           <Button size="sm" variant="outline" onClick={onAdd}>
@@ -587,40 +613,73 @@ function TaxLookupCard({ draft, onAdd }: { draft: EditableDraft; onAdd?: () => v
           </Button>
         )}
       </div>
-      {t ? (
+      {sources.length > 0 && (
+        <div role="tablist" className="mb-2 flex flex-wrap gap-1 border-b border-sky-500/20">
+          {sources.map((s) => {
+            const on = s.source === active?.source;
+            return (
+              <button
+                key={s.source}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => setPicked(s.source)}
+                className={cn(
+                  '-mb-px inline-flex items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 py-1 transition-colors',
+                  on
+                    ? 'border-sky-500/30 bg-background font-medium'
+                    : 'border-transparent text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span className={cn('h-1.5 w-1.5 rounded-full', dot(s))} />
+                {TAX_SOURCE_LABEL[s.source] ?? s.source}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {active?.fromDb && (
+        <p className="mb-1 text-amber-700 dark:text-amber-400">
+          Nguồn đang lỗi ({active.error}), hiển thị dữ liệu đã lưu lúc {active.fetchedAt ? new Date(active.fetchedAt).toLocaleString('vi-VN') : '-'}.
+        </p>
+      )}
+      {info ? (
         <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-2 gap-y-0.5">
           <dt className="text-muted-foreground">MST</dt>
           <dd className="font-mono">
-            {t.taxCode}
-            {cust && mark(normalizeTax(t.taxCode) === normalizeTax(cust.taxCode))}
+            {info.taxCode}
+            {cust && mark(normalizeTax(info.taxCode) === normalizeTax(cust.taxCode))}
           </dd>
           <dt className="text-muted-foreground">Tên</dt>
           <dd className="break-words">
-            {t.name}
-            {cust && mark(fold(t.name) === fold(cust.name))}
+            {info.name}
+            {cust && mark(fold(info.name) === fold(cust.name))}
           </dd>
           <dt className="text-muted-foreground">Địa chỉ</dt>
-          <dd className="break-words">{t.address || '—'}</dd>
-          {t.status && (
+          <dd className="break-words">{info.address || '-'}</dd>
+          {info.status && (
             <>
               <dt className="text-muted-foreground">Tình trạng</dt>
-              <dd>{t.status}</dd>
+              <dd>{info.status}</dd>
             </>
           )}
         </dl>
+      ) : active?.error ? (
+        <p className="text-amber-700 dark:text-amber-400">{active.error}</p>
+      ) : active?.notFound ? (
+        <p className="text-muted-foreground">Nguồn này không có thông tin MST.</p>
       ) : (
         <p className="text-amber-700 dark:text-amber-400">{draft.taxLookupError}</p>
       )}
     </div>
   );
 }
-
 function toEditable(d: Draft): EditableDraft {
   if (d.status === 'failed' || !d.parsed) {
     return {
       fileHash: d.fileHash, fileName: d.originalName, failed: { message: d.message ?? 'Không đọc được file' },
       buyerName: '', buyerTaxCode: '', quoteNo: '', quoteDate: '', customerId: null,
-      customer: null, customerCandidates: [], customerSuggestion: null, taxLookup: null, taxLookupError: null, aiNotes: [], aiProviders: [],
+      customer: null, customerCandidates: [], customerSuggestion: null, taxLookup: null, taxLookupError: null, taxLookupSources: [], aiNotes: [], aiProviders: [],
       rememberCustomer: true, warnings: [], lines: [],
       declared: { subtotal: null, vat: null, total: null },
     };
@@ -666,6 +725,7 @@ function toEditable(d: Draft): EditableDraft {
     customerSuggestion: d.customerSuggestion ?? null,
     taxLookup: d.taxLookup ?? null,
     taxLookupError: d.taxLookupError ?? null,
+    taxLookupSources: d.taxLookupSources ?? [],
     aiNotes: d.ai?.notes ?? [],
     aiProviders: d.ai?.providers ?? [],
     rememberCustomer: true,
@@ -1568,47 +1628,14 @@ function DraftCard({
   onNewCustomer: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [sheetPreview, setSheetPreview] = useState<PreviewDoc | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [fileBlob, setFileBlob] = useState<Blob | null>(null);
-  const isPdf = /\.pdf$/i.test(draft.fileName);
-  // .doc/.xls cũ được API chuyển sang .docx/.xlsx (qua /quotes/view) nên dùng chung trình xem với bản mới
-  const isDocx = /\.docx?$/i.test(draft.fileName);
-  const isXlsx = /\.xlsx?$/i.test(draft.fileName);
-  const isLegacy = /\.(doc|xls)$/i.test(draft.fileName);
 
-  const openOriginal = async () => {
-    try {
-      setPreviewOpen(true);
-      if (previewUrl || sheetPreview || fileBlob) return;
-      if (isPdf) {
-        const res = await api.get(endpoints.quotes.file(draft.fileHash), { responseType: 'blob' });
-        setPreviewUrl(URL.createObjectURL(res.data as Blob));
-        return;
-      }
-      setPreviewLoading(true);
-      if (isDocx || isXlsx) {
-        // Tải file (bản đã chuyển nếu là .doc/.xls) rồi render đúng định dạng ngay trên trình duyệt
-        const url = isLegacy ? endpoints.quotes.view(draft.fileHash) : endpoints.quotes.file(draft.fileHash);
-        try {
-          const res = await api.get(url, { responseType: 'blob' });
-          setFileBlob(res.data as Blob);
-          return;
-        } catch (e) {
-          if (!isLegacy) throw e;
-          // Chuyển đổi lỗi: lùi về bản xem tự dựng từ dữ liệu thô của parser
-        }
-      }
-      const res = await api.get(endpoints.quotes.preview(draft.fileHash));
-      setSheetPreview(res.data as PreviewDoc);
-    } catch (e) {
-      setPreviewOpen(false);
-      toast.error(apiErrorMessage(e));
-    } finally {
-      setPreviewLoading(false);
-    }
+  // File gốc mở trong cửa sổ trình duyệt riêng (không phải modal) để kéo sang màn hình khác đối chiếu.
+  // Cùng tên cửa sổ cho cùng file nên bấm lại sẽ dùng lại cửa sổ đã mở.
+  const openOriginal = () => {
+    const url = `/quotes/original/${draft.fileHash}?name=${encodeURIComponent(draft.fileName)}`;
+    const w = window.open(url, `quote-original-${draft.fileHash}`, 'popup=yes,width=980,height=900,left=80,top=40');
+    if (!w) toast.error('Trình duyệt đã chặn cửa sổ mới — hãy cho phép popup cho trang này');
+    else w.focus();
   };
 
   const subtotal = draft.lines.reduce((s, l) => s + (l.qty ?? 0) * (l.unitPrice ?? 0), 0);
@@ -1677,13 +1704,8 @@ function DraftCard({
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {!draft.failed && (
-            <Button
-              size="sm"
-              variant={previewOpen ? 'default' : 'outline'}
-              onClick={() => (previewOpen ? setPreviewOpen(false) : void openOriginal())}
-              aria-pressed={previewOpen}
-            >
-              <FileUp /> {previewOpen ? 'Ẩn file gốc' : 'File gốc'}
+            <Button size="sm" variant="outline" onClick={openOriginal}>
+              <FileUp /> File gốc
             </Button>
           )}
           <Button
@@ -1947,42 +1969,6 @@ function DraftCard({
           </div>
         </div>
       )}
-
-      {/* File gốc mở trong dialog riêng — không chen vào làm vỡ bố cục thông tin báo giá */}
-      {!draft.failed && (
-        <Dialog
-          open={previewOpen}
-          onOpenChange={setPreviewOpen}
-          title={`File gốc — ${draft.fileName}`}
-          className="max-w-5xl"
-        >
-          <div className="max-h-[78vh] space-y-3 overflow-auto">
-            <div className="flex items-center justify-end gap-2">
-              {previewUrl && (
-                <Button asChild variant="outline" size="sm">
-                  <a href={previewUrl} target="_blank" rel="noreferrer">Mở tab mới</a>
-                </Button>
-              )}
-            </div>
-            {!previewUrl && !sheetPreview && !fileBlob && (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {previewLoading ? 'Đang đọc nội dung file…' : 'Đang tải file…'}
-              </p>
-            )}
-            {previewUrl && isPdf && (
-              <iframe
-                src={previewUrl}
-                title={`Xem trước ${draft.fileName}`}
-                className="h-[70vh] w-full rounded-lg border bg-white"
-              />
-            )}
-            {sheetPreview && <SheetPreviewDoc doc={sheetPreview} />}
-            {fileBlob && isDocx && <DocxViewer blob={fileBlob} />}
-            {fileBlob && isXlsx && <XlsxViewer blob={fileBlob} />}
-          </div>
-        </Dialog>
-      )}
     </div>
   );
 }
@@ -1991,7 +1977,7 @@ function DraftCard({
  * Xem trước Excel/Word giống trình xem PDF: tab theo sheet, bảng cuộn được,
  * số dòng đánh ở cột đầu để dễ đối chiếu với bản đã ghép.
  */
-function SheetPreviewDoc({ doc }: { doc: PreviewDoc }) {
+export function SheetPreviewDoc({ doc, className }: { doc: PreviewDoc; className?: string }) {
   const [tab, setTab] = useState(0);
   const sheet = doc.sheets[tab];
   const isWord = doc.kind === 'word';
@@ -2014,7 +2000,7 @@ function SheetPreviewDoc({ doc }: { doc: PreviewDoc }) {
           ))}
         </div>
       )}
-      <div className="max-h-[70vh] overflow-auto rounded-lg border bg-background">
+      <div className={cn('max-h-[70vh] overflow-auto rounded-lg border bg-background', className)}>
         {isWord && doc.paragraphs.length > 0 && (
           <div className="space-y-1 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             {doc.paragraphs.slice(0, 40).map((p, i) => (
@@ -2048,7 +2034,7 @@ function SheetPreviewDoc({ doc }: { doc: PreviewDoc }) {
 }
 
 /** Xem file Word (.docx) giống Microsoft Word, chỉ đọc. */
-function DocxViewer({ blob }: { blob: Blob }) {
+export function DocxViewer({ blob, className }: { blob: Blob; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -2067,13 +2053,13 @@ function DocxViewer({ blob }: { blob: Blob }) {
   return (
     <>
       {error && <p className="text-sm text-destructive">{error}</p>}
-      <div ref={ref} className="max-h-[70vh] overflow-auto rounded-lg border bg-muted/30" />
+      <div ref={ref} className={cn('max-h-[70vh] overflow-auto rounded-lg border bg-muted/30', className)} />
     </>
   );
 }
 
 /** Xem file Excel (.xlsx) giống bảng tính, chỉ đọc. */
-function XlsxViewer({ blob }: { blob: Blob }) {
+export function XlsxViewer({ blob, className }: { blob: Blob; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -2093,7 +2079,7 @@ function XlsxViewer({ blob }: { blob: Blob }) {
   return (
     <>
       {error && <p className="text-sm text-destructive">{error}</p>}
-      <div ref={ref} className="h-[70vh] w-full overflow-hidden rounded-lg border bg-white" />
+      <div ref={ref} className={cn('h-[70vh] w-full overflow-hidden rounded-lg border bg-white', className)} />
     </>
   );
 }

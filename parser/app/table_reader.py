@@ -19,6 +19,7 @@ HEADER_KEYWORDS: dict[str, list[str]] = {
         "thong tin ky thuat",
         "thong tin thiet bi",
         "thong tin hang hoa",
+        "thong so hang hoa",
         "thong tin san pham",
         "chung loai",
         "ten hang",
@@ -360,11 +361,91 @@ def apply_line_taxes(pq: ParsedQuote, text: str) -> None:
         rate = float(m.group(1).replace(",", ".")) / 100
         for item in _expand_items(m.group(2)):
             rates.setdefault(item, rate)
-    if not rates:
+    if rates:
+        for l in pq.lines:
+            if l.item_no in rates:
+                l.tax_rate = rates[l.item_no]
+    elif not any(l.tax_rate is not None for l in pq.lines):
+        apply_line_taxes_by_amount(pq, text)
+
+
+# "THUẾ VAT 8% 4.331.200" / "VAT (10%): 480.000": dòng thuế có số tiền nhưng không liệt kê mục nào.
+TAX_AMOUNT_RE = re.compile(
+    r"\b(?:thue|vat|gtgt)\b[^%\d]{0,20}?(\d{1,2}(?:[.,]\d+)?)\s*%\)?[\s|:=]*(\d[\d.,]*)\s*$"
+)
+_SUBSET_MAX_LINES = 22
+
+
+def _subset_solutions(values: list[int], target: float, tol: float, limit: int = 2) -> list[tuple[int, ...]]:
+    """Các tập chỉ số có tổng bằng target (sai số tol); dừng khi đủ `limit` nghiệm."""
+    order = sorted(range(len(values)), key=lambda i: -values[i])
+    suffix = [0] * (len(order) + 1)
+    for k in range(len(order) - 1, -1, -1):
+        suffix[k] = suffix[k + 1] + values[order[k]]
+    found: list[tuple[int, ...]] = []
+
+    def walk(k: int, remaining: float, chosen: list[int]) -> None:
+        if len(found) >= limit:
+            return
+        if abs(remaining) <= tol and chosen:
+            found.append(tuple(sorted(chosen)))
+            return
+        if k >= len(order) or remaining < -tol or suffix[k] < remaining - tol:
+            return
+        i = order[k]
+        chosen.append(i)
+        walk(k + 1, remaining - values[i], chosen)
+        chosen.pop()
+        walk(k + 1, remaining, chosen)
+
+    walk(0, target, [])
+    return found
+
+
+def apply_line_taxes_by_amount(pq: ParsedQuote, text: str) -> None:
+    """Suy thuế suất từng dòng từ số tiền VAT của mỗi mức khi báo giá không ghi mục nào chịu mức nào.
+
+    Ví dụ "VAT 8%: 4.331.200" và "VAT 10%: 480.000": tìm tập dòng có tổng thành tiền x 10% = 480.000;
+    các dòng còn lại chịu mức lớn nhất. Chỉ gán khi nghiệm duy nhất và phần còn lại khớp số tiền VAT.
+    """
+    groups: dict[float, int] = {}
+    for raw in _raw_lines(text):
+        m = TAX_AMOUNT_RE.search(tu.norm(raw))
+        if not m:
+            continue
+        rate = float(m.group(1).replace(",", ".")) / 100
+        amount = tu.parse_money(m.group(2))
+        if rate > 0 and amount:
+            groups[rate] = groups.get(rate, 0) + amount
+    if len(groups) < 2:
         return
-    for l in pq.lines:
-        if l.item_no in rates:
-            l.tax_rate = rates[l.item_no]
+
+    def base_of(l: QuoteLine) -> int:
+        return l.amount or round((l.qty or 0) * (l.unit_price or 0))
+
+    free = [l for l in pq.lines if base_of(l) > 0]
+    if not free or len(free) > _SUBSET_MAX_LINES:
+        return
+    bases = {r: v / r for r, v in groups.items()}
+    rest_rate = max(bases, key=lambda r: bases[r])
+    avail = list(range(len(free)))
+    assigned: dict[int, float] = {}
+    for rate in sorted((r for r in groups if r != rest_rate), key=lambda r: bases[r]):
+        values = [base_of(free[i]) for i in avail]
+        sols = _subset_solutions(values, bases[rate], max(1.0, 2 / rate))
+        if len(sols) != 1:
+            return
+        for k in sols[0]:
+            assigned[avail[k]] = rate
+        avail = [i for k, i in enumerate(avail) if k not in sols[0]]
+    rest_sum = sum(base_of(free[i]) for i in avail)
+    if not avail or abs(rest_sum * rest_rate - groups[rest_rate]) > max(2, groups[rest_rate] * 0.001):
+        return
+    for i in avail:
+        assigned[i] = rest_rate
+    for i, rate in assigned.items():
+        free[i].tax_rate = rate
+    pq.warnings.append("Thuế suất từng dòng được suy ra từ số tiền VAT của mỗi mức (báo giá không ghi rõ mục nào chịu mức nào)")
 
 
 def read_grids_excel(data: bytes, filename: str) -> list[list[list[str]]]:
@@ -600,6 +681,22 @@ TEXT_LINE_RE = re.compile(
 )
 
 
+_SPLIT_AMOUNT_RE = re.compile(
+    r"^(?P<head>.*?\s)(?P<qty>\d[\d.,]*)\s+(?P<price>\d{1,3}(?:[.,]\d{3})+)\s+(?P<d>\d)\s+(?P<rest>\d{1,3}(?:[.,]\d{3})+)\s*$"
+)
+
+
+def _repair_split_amount(raw: str) -> str:
+    """PDF tách ô thành tiền "21,600,000" thành "2 1,600,000": ghép lại khi SL x đơn giá khớp số đã ghép."""
+    m = _SPLIT_AMOUNT_RE.match(raw)
+    if not m:
+        return raw
+    qty, price = tu.parse_qty(m.group("qty")), tu.parse_money(m.group("price"))
+    merged = tu.parse_money(m.group("d") + m.group("rest"))
+    if not qty or not price or not merged or abs(qty * price - merged) > max(1, merged * 0.005):
+        return raw
+    return f"{m.group('head')}{m.group('qty')} {m.group('price')} {m.group('d')}{m.group('rest')}"
+
 def lines_from_text(
     text: str, existing: list[QuoteLine] | None = None
 ) -> tuple[list[QuoteLine], list[tuple[str, int]]]:
@@ -618,6 +715,7 @@ def lines_from_text(
     totals: list[tuple[str, int]] = []
     current: QuoteLine | None = None
     for raw in _raw_lines(text):
+        raw = _repair_split_amount(raw)
         kind = tu.classify_total(raw)
         if kind and not TEXT_LINE_RE.match(raw):
             amount = tu.last_money_in_row([raw])
