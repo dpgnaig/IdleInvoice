@@ -1,27 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { KeyRound, LogOut, Menu, Search, ChevronRight } from 'lucide-react';
+import { Fingerprint, KeyRound, LogOut, Menu, Search, ChevronRight } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
 import { endpoints } from '@/lib/endpoints';
 import { ChangePasswordDialog } from '@/components/change-password-dialog';
+import { PasskeyDialog } from '@/components/passkey-dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { cn } from '@/lib/utils';
 import { useDebounced } from '@/lib/use-debounced';
 
-const LABELS: Record<string, string> = {
-  '': 'Tổng quan',
-  quotes: 'Báo giá',
-  import: 'Nhập báo giá',
-  invoices: 'Hóa đơn',
-  customers: 'Khách hàng',
-  products: 'Sản phẩm',
-  admin: 'Quản trị',
-  setup: 'Thiết lập',
+interface Crumb {
+  label: string;
+  to: string;
+}
+
+/** Tên trang, trùng với nhãn sidebar và tiêu đề PageHeader của từng trang. */
+const PAGE_LABELS: Record<string, string> = {
+  '/quotes/import': 'Nhập báo giá',
+  '/quotes': 'Lịch sử báo giá',
+  '/invoices': 'Hóa đơn',
+  '/customers': 'Khách hàng',
+  '/products': 'Sản phẩm',
+  '/sales-history': 'Lịch sử bán hàng',
+  '/admin': 'Quản trị',
 };
+
+const DETAIL_LABELS: Record<string, string> = {
+  quotes: 'Chi tiết báo giá',
+  invoices: 'Chi tiết hóa đơn',
+};
+
+function buildCrumbs(pathname: string): Crumb[] {
+  const home: Crumb = { label: 'Tổng quan', to: '/' };
+  const path = pathname.replace(/\/+$/, '') || '/';
+  if (path === '/') return [home];
+  const page = PAGE_LABELS[path];
+  if (page) return [home, { label: page, to: path }];
+
+  const [root, second] = path.split('/').filter(Boolean);
+  const parent = PAGE_LABELS[`/${root}`];
+  if (!parent) return [home, { label: root ?? path, to: path }];
+  const detail = second === 'original' ? 'Bản gốc báo giá' : DETAIL_LABELS[root!] ?? second ?? '';
+  return [home, { label: parent, to: `/${root}` }, { label: detail, to: path }];
+}
 
 interface SearchResult {
   kind: 'customer' | 'product';
@@ -39,6 +63,7 @@ export function Header({ onMenu, onCommand }: { onMenu: () => void; onCommand: (
   const [open, setOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [pkOpen, setPkOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const debounced = useDebounced(query.trim(), 300);
 
@@ -56,7 +81,7 @@ export function Header({ onMenu, onCommand }: { onMenu: () => void; onCommand: (
     };
   }, [userMenu]);
 
-  const crumbs = location.pathname.split('/').filter(Boolean);
+  const crumbs = buildCrumbs(location.pathname);
 
   useEffect(() => {
     if (debounced.length < 2) {
@@ -105,25 +130,27 @@ export function Header({ onMenu, onCommand }: { onMenu: () => void; onCommand: (
 
         <nav aria-label="Breadcrumb" className="hidden min-w-0 md:block">
           <ol className="flex items-center gap-1.5 text-sm text-muted-foreground">
-            {[{ label: 'Trang chủ', to: '/' }, ...crumbs.map((c, i) => ({
-              label: LABELS[c] ?? c,
-              to: `/${crumbs.slice(0, i + 1).join('/')}`,
-            }))].map((c, i, arr) => (
-              <li key={c.to} className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => navigate(c.to)}
-                  aria-current={i === arr.length - 1 ? 'page' : undefined}
-                  className={cn(
-                    'truncate transition-colors hover:text-foreground',
-                    i === arr.length - 1 && 'font-normal text-foreground',
+            {crumbs.map((c, i) => {
+              const last = i === crumbs.length - 1;
+              return (
+                <li key={`${i}-${c.to}`} className="flex items-center gap-1.5">
+                  {last ? (
+                    <span aria-current="page" className="truncate font-medium text-foreground">
+                      {c.label}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => navigate(c.to)}
+                      className="truncate transition-colors hover:text-foreground"
+                    >
+                      {c.label}
+                    </button>
                   )}
-                >
-                  {c.label}
-                </button>
-                {i < arr.length - 1 && <ChevronRight className="h-3.5 w-3.5" />}
-              </li>
-            ))}
+                  {!last && <ChevronRight className="h-3.5 w-3.5" />}
+                </li>
+              );
+            })}
           </ol>
         </nav>
 
@@ -230,6 +257,17 @@ export function Header({ onMenu, onCommand }: { onMenu: () => void; onCommand: (
                 <button
                   type="button"
                   role="menuitem"
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
+                  onClick={() => {
+                    setUserMenu(false);
+                    setPkOpen(true);
+                  }}
+                >
+                  <Fingerprint className="h-4 w-4" /> Passkey
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-destructive hover:bg-destructive/10"
                   onClick={() => {
                     setUserMenu(false);
@@ -244,6 +282,7 @@ export function Header({ onMenu, onCommand }: { onMenu: () => void; onCommand: (
         </div>
       </div>
       <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
+      <PasskeyDialog open={pkOpen} onOpenChange={setPkOpen} />
     </header>
   );
 }

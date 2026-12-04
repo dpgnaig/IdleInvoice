@@ -10,6 +10,13 @@ export const endpoints = {
     register: '/auth/register',
     logout: '/auth/logout',
     refresh: '/auth/refresh',
+    registrationStatus: '/auth/registration-status',
+    passkeys: '/auth/passkey',
+    passkey: (id: number) => `/auth/passkey/${id}`,
+    passkeyRegisterOptions: '/auth/passkey/register/options',
+    passkeyRegisterVerify: '/auth/passkey/register/verify',
+    passkeyLoginOptions: '/auth/passkey/login/options',
+    passkeyLoginVerify: '/auth/passkey/login/verify',
     changePassword: '/auth/change-password',
   },
   setup: {
@@ -53,6 +60,7 @@ export const endpoints = {
   invoices: {
     list: '/invoices',
     ids: '/invoices/ids',
+    stats: '/invoices/stats',
     byId: (id: number) => `/invoices/${id}`,
     duplicateCheck: (id: number) => `/invoices/${id}/duplicate-check`,
     export: '/invoices/export',
@@ -63,6 +71,7 @@ export const endpoints = {
     resetPassword: (id: number) => `/admin/users/${id}/reset-password`,
     auditLogs: '/admin/audit-logs',
     taxSync: '/admin/tax-registry/sync',
+    registrationSetting: '/admin/settings/registration',
     taxExport: '/admin/tax-registry/export',
     taxImport: '/admin/tax-registry/import',
     aiProviders: {

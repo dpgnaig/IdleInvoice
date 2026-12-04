@@ -36,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 afterAll(() => {
@@ -134,6 +135,51 @@ describe('syncTaxRegistry', () => {
       },
     });
     expect(stats).toMatchObject({ total: 3, saved: 3, aborted: false });
+  });
+
+  it('onlyMissing: chỉ tra MST chưa có trong tax_registry', async () => {
+    saveTaxRegistry({ taxCode: A, name: 'CÔNG TY A', address: '', source: 'vietqr' });
+    const called: string[] = [];
+    const stats = await syncTaxRegistry({
+      delayMs: 0,
+      sleep: async () => {},
+      onlyMissing: true,
+      fetcher: async (code) => {
+        called.push(code);
+        return {};
+      },
+    });
+    expect(called.sort()).toEqual([B, C].sort());
+    expect(stats.total).toBe(2);
+  });
+
+  it('deadline đã qua thì không gọi MST nào và báo deadlineReached', async () => {
+    const fetcher = vi.fn(async () => ({}));
+    const stats = await syncTaxRegistry({
+      delayMs: 0,
+      sleep: async () => {},
+      deadline: Date.now() - 1,
+      fetcher,
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(stats.deadlineReached).toBe(true);
+  });
+
+  it('deadline đến giữa chừng thì dừng, MST còn lại để lần sau', async () => {
+    const called: string[] = [];
+    const deadline = Date.now() + 1000;
+    const stats = await syncTaxRegistry({
+      delayMs: 0,
+      sleep: async () => {},
+      deadline,
+      fetcher: async (code) => {
+        called.push(code);
+        if (called.length === 1) vi.setSystemTime(deadline + 1);
+        return {};
+      },
+    });
+    expect(called).toHaveLength(1);
+    expect(stats.deadlineReached).toBe(true);
   });
 });
 

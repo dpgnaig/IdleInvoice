@@ -166,6 +166,8 @@ export default function AdminPage() {
         <AiSettingsPage embedded embeddedToolbar={tabs} />
       </div>
 
+      {tab === 'users' && <RegistrationSetting />}
+
       {tab === 'users' && (
         <DataTable
           cardRef={tableRef}
@@ -226,6 +228,43 @@ export default function AdminPage() {
           empty={<EmptyState title="Chưa có nhật ký" />}
         />
       )}
+    </div>
+  );
+}
+
+/** Admin bật/tắt cho phép người lạ tự đăng ký tài khoản. */
+function RegistrationSetting() {
+  const qc = useQueryClient();
+  const st = useQuery({
+    queryKey: ['registration-setting'],
+    queryFn: async () => (await api.get<{ enabled: boolean }>(endpoints.admin.registrationSetting)).data,
+  });
+  const toggle = useMutation({
+    mutationFn: async (enabled: boolean) =>
+      (await api.put<{ enabled: boolean }>(endpoints.admin.registrationSetting, { enabled })).data,
+    onSuccess: (d) => {
+      toast.success(d.enabled ? 'Đã bật đăng ký tài khoản' : 'Đã tắt đăng ký tài khoản');
+      void qc.invalidateQueries({ queryKey: ['registration-setting'] });
+    },
+    onError: (e) => toast.error(apiErrorMessage(e)),
+  });
+  const enabled = st.data?.enabled ?? false;
+  return (
+    <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
+      <div className="min-w-0">
+        <p className="text-sm font-medium">Đăng ký tài khoản</p>
+        <p className="text-xs text-muted-foreground">
+          {enabled ? 'Đang mở: người dùng có thể tự đăng ký tại trang đăng nhập.' : 'Đang tắt: trang đăng nhập ẩn link đăng ký và máy chủ từ chối đăng ký mới.'}
+        </p>
+      </div>
+      <Button
+        variant={enabled ? 'outline' : 'default'}
+        disabled={st.isLoading || toggle.isPending}
+        onClick={() => toggle.mutate(!enabled)}
+      >
+        {toggle.isPending && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
+        {enabled ? 'Tắt đăng ký' : 'Bật đăng ký'}
+      </Button>
     </div>
   );
 }

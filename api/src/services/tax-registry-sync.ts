@@ -26,6 +26,8 @@ export interface SyncStats {
   failed: number;
   /** Dừng giữa chừng vì VietQR liên tục giới hạn lượt gọi; lần chạy sau sẽ làm tiếp. */
   aborted: boolean;
+  /** Dừng vì đã quá hạn `deadline`; phần MST còn lại để lần sau. */
+  deadlineReached?: boolean;
 }
 
 export interface SyncOptions {
@@ -35,6 +37,10 @@ export interface SyncOptions {
   backoffMs?: number;
   fetcher?: (taxCode: string) => Promise<TaxLookupResult>;
   sleep?: (ms: number) => Promise<void>;
+  /** Chỉ tra những MST chưa có trong tax_registry. */
+  onlyMissing?: boolean;
+  /** Mốc (epoch ms) phải dừng; không gọi thêm MST nào từ mốc này trở đi. */
+  deadline?: number;
 }
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -61,14 +67,25 @@ export async function syncTaxRegistry(opts: SyncOptions = {}): Promise<SyncStats
     .all()
     .map((r) => r.taxCode)
     .filter((c) => TAX_CODE_RE.test(c))
+    .filter((c) => !opts.onlyMissing || !fetchedAt.has(c))
     .sort((a, b) => (fetchedAt.get(a) ?? '').localeCompare(fetchedAt.get(b) ?? ''));
 
   const stats: SyncStats = { total: codes.length, saved: 0, notFound: 0, failed: 0, aborted: false };
+  const pastDeadline = () => opts.deadline !== undefined && Date.now() >= opts.deadline;
   for (const code of codes) {
+    if (pastDeadline()) {
+      stats.deadlineReached = true;
+      break;
+    }
     let result = await fetcher(code);
     for (let attempt = 0; result.rateLimited && attempt < 2; attempt++) {
       await sleep(backoffMs);
+      if (pastDeadline()) break;
       result = await fetcher(code);
+    }
+    if (result.rateLimited && pastDeadline()) {
+      stats.deadlineReached = true;
+      break;
     }
     if (result.rateLimited) {
       stats.aborted = true;
@@ -124,13 +141,16 @@ export function triggerTaxRegistrySync(opts?: SyncOptions): boolean {
   return true;
 }
 
-/** Hẹn chạy syncTaxRegistry lúc 20:00 GMT+7 mỗi ngày. Gọi một lần khi server khởi động. */
+/**
+ * Hẹn chạy syncTaxRegistry lúc 20:00 GMT+7 mỗi ngày. Gọi một lần khi server khởi động.
+ * Cron chỉ tra MST chưa có trong DB và dừng lúc 00:00 GMT+7; nút "Chạy đồng bộ ngay" của admin không bị giới hạn này.
+ */
 export function startTaxRegistrySync(): void {
   if (timer || process.env.TAX_SYNC_ENABLED === 'false' || process.env.TAX_LOOKUP_ENABLED === 'false') return;
   const schedule = () => {
     const delay = Math.max(nextVnTime(SYNC_HOUR_VN) - Date.now(), 1000);
     timer = setTimeout(() => {
-      triggerTaxRegistrySync();
+      triggerTaxRegistrySync({ onlyMissing: true, deadline: nextVnTime(0) });
       schedule();
     }, delay);
     timer.unref();

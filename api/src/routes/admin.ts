@@ -8,6 +8,7 @@ import { auditLogs, customers, invoices, quoteFiles, refreshTokens, taxRegistry,
 import { writeAudit } from '../lib/audit.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { getEnv } from '../env.js';
+import { isRegistrationEnabled, setSetting } from '../lib/settings.js';
 import { normalizeTaxCode } from '../lib/normalize.js';
 import { asyncHandler } from '../middleware/error.js';
 import { requireRole } from '../middleware/auth.js';
@@ -176,6 +177,23 @@ adminRouter.get(
         totalPages: Math.max(1, Math.ceil(total / q.pageSize)),
       },
     });
+  }),
+);
+
+adminRouter.get(
+  '/settings/registration',
+  asyncHandler(async (_req, res) => {
+    res.json({ enabled: isRegistrationEnabled() });
+  }),
+);
+
+adminRouter.put(
+  '/settings/registration',
+  asyncHandler(async (req, res) => {
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    setSetting('registration_enabled', String(enabled));
+    writeAudit(req.user!.id, 'update', 'app_settings', 'registration_enabled', { enabled });
+    res.json({ enabled });
   }),
 );
 

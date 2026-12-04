@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  Fingerprint,
   FileSpreadsheet,
   Link2,
   Loader2,
@@ -54,12 +55,15 @@ const FEATURES = [
 ];
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { login, loginWithPasskey } = useAuth();
   const navigate = useNavigate();
   const [serverError, setServerError] = useState('');
   const [errorShake, setErrorShake] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [setupPending, setSetupPending] = useState(false);
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const passkeySupported = typeof window !== 'undefined' && typeof window.PublicKeyCredential !== 'undefined';
 
   const {
     register,
@@ -72,7 +76,27 @@ export default function LoginPage() {
       .get<{ setupCompleted: boolean }>(endpoints.setup.status)
       .then((r) => setSetupPending(!r.data.setupCompleted))
       .catch(() => setSetupPending(false));
+    api
+      .get<{ enabled: boolean }>(endpoints.auth.registrationStatus)
+      .then((r) => setRegistrationOpen(r.data.enabled))
+      .catch(() => setRegistrationOpen(false));
   }, []);
+
+  const onPasskey = async () => {
+    setServerError('');
+    setPasskeyBusy(true);
+    try {
+      const user = await loginWithPasskey();
+      toast.success(`Xin chào, ${user.fullName}`);
+      navigate('/', { replace: true });
+    } catch (err) {
+      if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'AbortError')) return;
+      setServerError(apiErrorMessage(err));
+      setErrorShake((n) => n + 1);
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   const onSubmit = async (values: FormValues) => {
     setServerError('');
@@ -247,6 +271,12 @@ export default function LoginPage() {
                   )}
                   Đăng nhập
                 </Button>
+                {passkeySupported && (
+                  <Button type="button" variant="outline" className="w-full" disabled={passkeyBusy || isSubmitting} onClick={() => void onPasskey()}>
+                    {passkeyBusy ? <Loader2 className="animate-spin" /> : <Fingerprint />}
+                    Đăng nhập bằng passkey
+                  </Button>
+                )}
               </form>
             </CardContent>
             <CardFooter className="flex-col items-start gap-2 text-sm text-muted-foreground">
@@ -258,12 +288,14 @@ export default function LoginPage() {
                   </Link>
                 </p>
               )}
-              <p>
-                Chưa có tài khoản?{' '}
-                <Link to="/register" className="font-medium text-primary hover:underline">
-                  Đăng ký
-                </Link>
-              </p>
+              {registrationOpen && (
+                <p>
+                  Chưa có tài khoản?{' '}
+                  <Link to="/register" className="font-medium text-primary hover:underline">
+                    Đăng ký
+                  </Link>
+                </p>
+              )}
             </CardFooter>
           </Card>
 

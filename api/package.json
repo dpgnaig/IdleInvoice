@@ -12,6 +12,7 @@
     "seed": "tsx src/scripts/seed.ts"
   },
   "dependencies": {
+    "@simplewebauthn/server": "^14.1.0",
     "argon2": "^0.45.2",
     "better-sqlite3": "^12.11.1",
     "cookie-parser": "^1.4.6",

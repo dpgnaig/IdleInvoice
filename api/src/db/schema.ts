@@ -34,6 +34,19 @@ export const appSettings = sqliteTable('app_settings', {
   value: text('value').notNull(),
 });
 
+export const passkeys = sqliteTable('passkeys', {
+  ...base,
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  credentialId: text('credential_id').notNull().unique(),
+  /** Khoá công khai COSE, mã hoá base64url. */
+  publicKey: text('public_key').notNull(),
+  counter: integer('counter').notNull().default(0),
+  /** Mảng JSON các transport (usb, nfc, internal, hybrid...). */
+  transports: text('transports').notNull().default('[]'),
+  name: text('name').notNull().default(''),
+  lastUsedAt: text('last_used_at'),
+});
+
 export const aiProviders = sqliteTable('ai_providers', {
   ...base,
   name: text('name').notNull(),

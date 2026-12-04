@@ -154,6 +154,48 @@ invoicesRouter.get(
   }),
 );
 
+const statsQuery = z.object({ unit: z.enum(['day', 'month']).default('day') });
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+/** Số hóa đơn đã xuất theo ngày (30 ngày gần nhất) hoặc theo tháng (12 tháng gần nhất), tính theo giờ GMT+7
+ * (phải đứng trước /:id). Người dùng thường chỉ thấy hóa đơn do mình tạo. */
+invoicesRouter.get(
+  '/stats',
+  asyncHandler(async (req, res) => {
+    const { unit } = statsQuery.parse(req.query);
+    const span = unit === 'day' ? 30 : 12;
+    const keyLen = unit === 'day' ? 10 : 7;
+    const vnNow = new Date(Date.now() + VN_OFFSET_MS);
+    const labels: string[] = [];
+    for (let i = span - 1; i >= 0; i--) {
+      const d =
+        unit === 'day'
+          ? new Date(Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate() - i))
+          : new Date(Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth() - i, 1));
+      labels.push(d.toISOString().slice(0, keyLen));
+    }
+    const first = labels[0]!;
+    const sinceIso = new Date(Date.parse(unit === 'day' ? first : `${first}-01`) - VN_OFFSET_MS).toISOString();
+
+    const conds = [eq(invoices.status, 'exported'), sql`${invoices.exportedAt} >= ${sinceIso}`];
+    if (req.user!.role !== 'admin') conds.push(eq(invoices.createdBy, req.user!.id));
+    const rows = getDb()
+      .select({ at: invoices.exportedAt })
+      .from(invoices)
+      .where(and(...conds))
+      .all();
+
+    const counts = new Map<string, number>();
+    for (const r of rows) {
+      if (!r.at) continue;
+      const key = new Date(Date.parse(r.at) + VN_OFFSET_MS).toISOString().slice(0, keyLen);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const data = labels.map((date) => ({ date, count: counts.get(date) ?? 0 }));
+    res.json({ unit, total: data.reduce((s, d) => s + d.count, 0), data });
+  }),
+);
+
 invoicesRouter.get(
   '/:id',
   asyncHandler(async (req, res) => {

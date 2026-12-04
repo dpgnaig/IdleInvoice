@@ -8,6 +8,7 @@ import { getEnv } from '../env.js';
 import { writeAudit } from '../lib/audit.js';
 import { AppError, badRequest, forbidden, notFound, unauthorized } from '../lib/errors.js';
 import { hashPassword, passwordProblems, verifyPassword } from '../lib/password.js';
+import { isRegistrationEnabled } from '../lib/settings.js';
 import { asyncHandler } from '../middleware/error.js';
 import { requireAuth } from '../middleware/auth.js';
 import {
@@ -88,11 +89,15 @@ export const authRouter: Router = Router();
 
 authRouter.use(authLimiter);
 
+authRouter.get('/registration-status', (_req, res) => {
+  res.json({ enabled: isRegistrationEnabled() });
+});
+
 authRouter.post(
   '/register',
   asyncHandler(async (req, res) => {
     const mode = getEnv().REGISTRATION_MODE;
-    if (mode === 'closed') throw forbidden('Hệ thống không mở đăng ký');
+    if (!isRegistrationEnabled()) throw forbidden('Hệ thống không mở đăng ký');
     const body = registerSchema.parse(req.body);
     const problems = passwordProblems(body.password);
     if (problems.length) throw badRequest('Mật khẩu chưa đủ mạnh', problems);

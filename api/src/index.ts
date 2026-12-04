@@ -14,6 +14,7 @@ import { errorHandler, notFoundHandler } from './middleware/error.js';
 import { requireAuth } from './middleware/auth.js';
 import { setupRequired } from './lib/errors.js';
 import { authRouter } from './routes/auth.js';
+import { passkeyRouter } from './routes/passkeys.js';
 import { setupRouter } from './routes/setup.js';
 import { customersRouter } from './routes/customers.js';
 import { productsRouter } from './routes/products.js';
@@ -56,6 +57,7 @@ export function createApp() {
   app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'api' }));
   app.get('/health', (_req, res) => res.json({ ok: true, service: 'api' }));
 
+  app.use('/api/auth/passkey', passkeyRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/setup', setupRouter);
 
